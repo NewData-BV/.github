@@ -1,0 +1,43 @@
+name: Taak
+description: Een klus die gedaan moet worden.
+type: Task
+projects: ["NewData-BV/2"]
+body:
+  - type: input
+    id: uitkomst
+    attributes:
+      label: Uitkomst
+      description: Eén zin, wat de gebruiker merkt.
+    validations:
+      required: true
+  - type: textarea
+    id: probleem
+    attributes:
+      label: Probleem
+      description: Wat er gemeld is en wat misgaat of ontbreekt.
+    validations:
+      required: true
+  - type: textarea
+    id: wat-de-code-nu-doet
+    attributes:
+      label: Wat de code nu doet
+      description: Feiten met bestand en regelnummer, bijvoorbeeld `src/Pad/Bestand.cs:42`.
+  - type: textarea
+    id: klaar-als
+    attributes:
+      label: Klaar als
+      description: Een lijst met punten die je kunt testen, elk met `- [ ]` ervoor.
+      value: |
+        - [ ] 
+    validations:
+      required: true
+  - type: textarea
+    id: buiten-scope
+    attributes:
+      label: Buiten scope
+      description: Wat dit issue niet oplost.
+  - type: textarea
+    id: verwijzingen
+    attributes:
+      label: Verwijzingen
+      description: Links naar specs, andere issues of pull requests.
