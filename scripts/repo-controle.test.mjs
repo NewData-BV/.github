@@ -1,0 +1,69 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { controleer } from './repo-controle.mjs';
+
+const HIER = dirname(fileURLToPath(import.meta.url));
+const SCRIPT = join(HIER, 'repo-controle.mjs');
+const FIXTURES = join(HIER, 'fixtures', 'repo-controle');
+const INSTELLINGEN = '{"attribution": {"commit": "", "pr": "", "sessionUrl": false}}';
+const RELEASE = 'on:\n  push:\n    branches: [main]\njobs:\n  versie:\n    uses: NewData-BV/.github/.github/workflows/versie.yml@0123456789abcdef0123456789abcdef01234567 # main\n';
+
+function controleerMap(geval, ...extra) {
+  const uitkomst = spawnSync(process.execPath, [SCRIPT, '--map', join(FIXTURES, geval), ...extra], { encoding: 'utf8' });
+  return { code: uitkomst.status, uit: uitkomst.stdout.trim() };
+}
+
+test('een repo met attributie uit, release via versie.yml en CI met conceptfilter is ok', () => {
+  assert.deepEqual(controleerMap('goed'), { code: 0, uit: 'goed: ok' });
+});
+
+test('attributie die niet uit staat is een fout met bestand en regel', () => {
+  const { code, uit } = controleerMap('zonder-attributie');
+  assert.equal(code, 1);
+  assert.match(uit, /^zonder-attributie: \.claude\/settings\.json:1 attributie staat niet uit/);
+});
+
+test('CI zonder conceptfilter is een fout op de regel van pull_request', () => {
+  const { code, uit } = controleerMap('ci-zonder-concept');
+  assert.equal(code, 1);
+  assert.equal(uit, 'ci-zonder-concept: .github/workflows/ci.yml:4 CI draait ook op een concept-PR; zet if: github.event.pull_request.draft == false');
+});
+
+test('CI op een push naar main is een fout op de regel van push', () => {
+  const { code, uit } = controleerMap('ci-op-push-main');
+  assert.equal(code, 1);
+  assert.equal(uit, 'ci-op-push-main: .github/workflows/ci.yml:5 CI draait op een push naar een branch; alleen een PR die klaar staat start CI');
+});
+
+test('een release die naar main duwt is een fout op de regel van de push', () => {
+  const { code, uit } = controleerMap('release-naar-main');
+  assert.equal(code, 1);
+  assert.equal(uit, 'release-naar-main: .github/workflows/release.yml:13 duwt naar main; de ruleset eist een PR, zet alleen een tag via versie.yml');
+});
+
+test('een repo zonder release is een fout, behalve .github en .github-private', () => {
+  assert.match(controleerMap('zonder-release').uit, /^zonder-release: \.github\/workflows:1 geen release via NewData-BV\/\.github\/\.github\/workflows\/versie\.yml@<sha>$/);
+  assert.deepEqual(controleerMap('zonder-release', '--naam', '.github'), { code: 0, uit: '.github: ok' });
+  assert.deepEqual(controleerMap('zonder-release', '--naam', '.github-private'), { code: 0, uit: '.github-private: ok' });
+});
+
+test('een kale push-trigger is CI op elke branch, een push op alleen tags niet', () => {
+  const kaal = controleer('x', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE, '.github/workflows/checks.yml': 'on:\n  push:\n  pull_request:\njobs: {}\n' });
+  assert.deepEqual(kaal.map(({ regel, fout }) => [regel, fout.split(';')[0]]), [[3, 'CI draait ook op een concept-PR'], [2, 'CI draait op een push naar een branch']]);
+  const tags = controleer('x', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE, '.github/workflows/mac.yml': "on:\n  push:\n    tags:\n      - 'v*'\njobs: {}\n" });
+  assert.deepEqual(tags, []);
+});
+
+test('een inline trigger [push, pull_request] geeft beide fouten', () => {
+  const fouten = controleer('x', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE, '.github/workflows/ci.yml': 'on: [push, pull_request]\njobs: {}\n' });
+  assert.equal(fouten.length, 2);
+});
+
+test('zonder --map, --repo of --org stopt het met afsluitcode 2', () => {
+  const uitkomst = spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8' });
+  assert.equal(uitkomst.status, 2);
+  assert.match(uitkomst.stderr, /^repo-controle: gebruik:/);
+});
