@@ -83,3 +83,20 @@ test('het script draait ook als het via een symlinkpad wordt aangeroepen', () =>
   assert.equal(uitkomst.stdout.trim(), '');
   assert.equal(uitkomst.status, 1);
 });
+
+test('alleen tags vX.Y.Z tellen, geen voorlopige versie', () => {
+  const map = repoMet(['feat: voorproef']);
+  git(map, 'tag', 'v2.0.0-rc.1');
+  git(map, 'commit', '-q', '--allow-empty', '-m', 'fix: kleine reparatie');
+  assert.deepEqual(draai(map, '--repo', 'proef'), { code: 0, uit: '1.12.0', fout: '' });
+});
+
+test('een hogere tag op een andere branch telt niet mee', () => {
+  const map = repoMet([]);
+  git(map, 'switch', '-q', '-c', 'zijtak');
+  git(map, 'commit', '-q', '--allow-empty', '-m', 'feat!: andere lijn');
+  git(map, 'tag', 'v5.0.0');
+  git(map, 'switch', '-q', 'main');
+  git(map, 'commit', '-q', '--allow-empty', '-m', 'fix: kleine reparatie');
+  assert.deepEqual(draai(map, '--repo', 'proef'), { code: 0, uit: '1.11.1', fout: '' });
+});

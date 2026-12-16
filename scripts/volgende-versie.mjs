@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const GEEN_VERSIE = new Set(['docs', 'chore', 'ci', 'test']);
 const KOP = /^(\w+)(?:\([^)]*\))?(!)?:\s+(.+)$/;
 const VERSIETAGS = 'v[0-9]*.[0-9]*.[0-9]*';
+const VERSIETAG = /^v\d+\.\d+\.\d+$/;
 
 function git(map, args) {
   const uitkomst = spawnSync('git', args, { cwd: map, encoding: 'utf8' });
@@ -14,7 +15,6 @@ function git(map, args) {
   if (uitkomst.status !== 0) throw new Error(`git ${args.join(' ')} gaf ${uitkomst.status} in ${map}: ${uitkomst.stderr.trim()}`);
   return uitkomst.stdout;
 }
-
 
 function leesCommits(map, bereik) {
   const log = git(map, ['log', '--reverse', '--format=%s%x00%b%x1e', bereik]);
@@ -72,7 +72,7 @@ export function maakNotities(tag, commits) {
 }
 
 function hoogsteTag(map) {
-  return git(map, ['tag', '--list', VERSIETAGS, '--sort=-v:refname']).split('\n').find(Boolean);
+  return git(map, ['tag', '--list', VERSIETAGS, '--merged', 'HEAD', '--sort=-v:refname']).split('\n').find((tag) => VERSIETAG.test(tag));
 }
 
 export function volgendeVersie(map, repo) {

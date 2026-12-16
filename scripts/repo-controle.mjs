@@ -11,6 +11,7 @@ const WERKSTROMEN = '.github/workflows';
 const VERSIESTAP = 'NewData-BV/.github/.github/workflows/versie.yml@';
 const CONCEPTFILTER = 'github.event.pull_request.draft == false';
 const PUSH_NAAR_MAIN = /git push\b.*\b(?:HEAD:)?(?:refs\/heads\/)?main\b/;
+const KALE_PUSH = /\bgit push(?:\s+-[-\w=]+)*(?:\s+\w+)?\s*(?:$|&&|;|\|\|)/;
 
 function regelVan(tekst, patroon) {
   const plek = tekst.split('\n').findIndex((regel) => patroon.test(regel));
@@ -30,6 +31,19 @@ function controleerInstellingen(tekst) {
   return [{ bestand: INSTELLINGEN, regel: regelVan(tekst, /"attribution"/), fout: 'attributie staat niet uit; zet "attribution": {"commit": "", "pr": "", "sessionUrl": false}' }];
 }
 
+function leesSleutels(regels, start) {
+  const sleutels = [];
+  let inspringing;
+  for (let plek = start + 1; plek < regels.length && !/^\S/.test(regels[plek]); plek++) {
+    if (!regels[plek].trim()) continue;
+    inspringing ??= regels[plek].match(/^\s*/)[0];
+    const kop = regels[plek].startsWith(inspringing) && regels[plek].slice(inspringing.length).match(/^(?:-\s+)?([\w-]+)\s*(?::|$)/);
+    if (kop) sleutels.push({ naam: kop[1], regel: plek + 1, blok: '' });
+    else if (sleutels.length) sleutels[sleutels.length - 1].blok += `${regels[plek]}\n`;
+  }
+  return sleutels;
+}
+
 export function leesTriggers(tekst) {
   const regels = tekst.split('\n');
   const start = regels.findIndex((regel) => /^(?:on|"on"|'on'):/.test(regel));
@@ -39,13 +53,13 @@ export function leesTriggers(tekst) {
     return inline.replace(/[[\]]/g, '').split(',').map((naam) => naam.trim()).filter(Boolean)
       .map((naam) => ({ naam, regel: start + 1, blok: '' }));
   }
-  const triggers = [];
-  for (let plek = start + 1; plek < regels.length && !/^\S/.test(regels[plek]); plek++) {
-    const kop = regels[plek].match(/^ {2}([a-z_]+):/);
-    if (kop) triggers.push({ naam: kop[1], regel: plek + 1, blok: '' });
-    else if (triggers.length && regels[plek].trim()) triggers[triggers.length - 1].blok += `${regels[plek]}\n`;
-  }
-  return triggers;
+  return leesSleutels(regels, start);
+}
+
+function leesJobs(tekst) {
+  const regels = tekst.split('\n');
+  const start = regels.findIndex((regel) => /^jobs:/.test(regel));
+  return start < 0 ? [] : leesSleutels(regels, start);
 }
 
 function isPushOpBranch(trigger) {
@@ -59,12 +73,14 @@ function controleerWerkstroom(pad, tekst) {
   const isRelease = tekst.includes(VERSIESTAP);
   const regels = tekst.split('\n');
   regels.forEach((regel, plek) => {
-    if (PUSH_NAAR_MAIN.test(regel)) fouten.push({ bestand: pad, regel: plek + 1, fout: 'duwt naar main; de ruleset eist een PR, zet alleen een tag via versie.yml' });
+    if (PUSH_NAAR_MAIN.test(regel) || KALE_PUSH.test(regel)) fouten.push({ bestand: pad, regel: plek + 1, fout: 'duwt naar main; de ruleset eist een PR, zet alleen een tag via versie.yml' });
   });
   const triggers = leesTriggers(tekst);
   const pullRequest = triggers.find((trigger) => trigger.naam === 'pull_request' || trigger.naam === 'pull_request_target');
-  if (pullRequest && !tekst.includes(CONCEPTFILTER)) {
-    fouten.push({ bestand: pad, regel: pullRequest.regel, fout: `CI draait ook op een concept-PR; zet if: ${CONCEPTFILTER}` });
+  if (pullRequest) {
+    for (const job of leesJobs(tekst).filter((job) => !job.blok.includes(CONCEPTFILTER))) {
+      fouten.push({ bestand: pad, regel: job.regel, fout: `CI draait ook op een concept-PR in job ${job.naam}; zet if: ${CONCEPTFILTER}` });
+    }
   }
   const push = triggers.find((trigger) => trigger.naam === 'push');
   if (push && !isRelease && isPushOpBranch(push)) {
