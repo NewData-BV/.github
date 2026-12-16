@@ -1,0 +1,82 @@
+name: Versie
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: 'Runnerlabels als JSON-lijst, bijvoorbeeld ["self-hosted","newdata-vps"]'
+        type: string
+        default: '["ubuntu-latest"]'
+      commit:
+        description: "Commit om te taggen; leeg is de nieuwste standaardbranch"
+        type: string
+        default: ""
+      tag:
+        description: "Bestaande tag of ref om ongewijzigd door te geven; dan wordt er niets berekend of getagd"
+        type: string
+        default: ""
+    outputs:
+      tag:
+        description: "De nieuwe of doorgegeven tag; leeg als er niets uit te brengen is"
+        value: ${{ jobs.versie.outputs.tag }}
+
+permissions:
+  contents: read
+
+jobs:
+  versie:
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: versie-${{ github.repository }}
+      cancel-in-progress: false
+    outputs:
+      tag: ${{ steps.doorgeven.outputs.tag || steps.taggen.outputs.tag }}
+    steps:
+      - name: Bestaande tag doorgeven
+        id: doorgeven
+        if: inputs.tag != ''
+        env:
+          TAG_INVOER: ${{ inputs.tag }}
+        run: echo "tag=$TAG_INVOER" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: inputs.tag == ''
+        with:
+          ref: ${{ inputs.commit || github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: inputs.tag == ''
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .newdata-gedeeld
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        if: inputs.tag == ''
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Versie uit de commits en alleen de tag naar origin
+        id: taggen
+        if: inputs.tag == ''
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VERSIE="$(node .newdata-gedeeld/scripts/volgende-versie.mjs --repo "$REPO")"
+          if [ -z "$VERSIE" ]; then
+            echo "geen versie nodig: sinds de vorige tag staan er alleen docs-, chore-, ci- of test-commits, of deze stand is al uitgebracht."
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git tag "v$VERSIE"
+          git push origin "refs/tags/v$VERSIE"
+          echo "tag v$VERSIE op $(git rev-parse --short HEAD)"
+          echo "tag=v$VERSIE" >> "$GITHUB_OUTPUT"

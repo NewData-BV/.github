@@ -1,0 +1,74 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'volgende-versie.mjs');
+
+function git(map, ...args) {
+  const uitkomst = spawnSync('git', args, { cwd: map, encoding: 'utf8' });
+  assert.equal(uitkomst.status, 0, uitkomst.stderr);
+  return uitkomst.stdout.trim();
+}
+
+function repoMet(onderwerpen, { begintag = 'v1.11.0' } = {}) {
+  const map = mkdtempSync(join(tmpdir(), 'volgende-versie-'));
+  git(map, 'init', '-q', '-b', 'main');
+  git(map, 'config', 'user.name', 'Jane Doe');
+  git(map, 'config', 'user.email', 'user@example.com');
+  git(map, 'commit', '-q', '--allow-empty', '-m', 'feat: begin');
+  if (begintag) git(map, 'tag', begintag);
+  for (const onderwerp of onderwerpen) git(map, 'commit', '-q', '--allow-empty', '-m', onderwerp);
+  return map;
+}
+
+function draai(map, ...args) {
+  const uitkomst = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: map, encoding: 'utf8' });
+  return { code: uitkomst.status, uit: uitkomst.stdout.trim(), fout: uitkomst.stderr.trim() };
+}
+
+test('een fix na v1.11.0 geeft 1.11.1', () => {
+  assert.deepEqual(draai(repoMet(['fix(site): kaartkop past']), '--repo', 'NewData-BV/proef'), { code: 0, uit: '1.11.1', fout: '' });
+});
+
+test('een feat geeft 1.12.0, ook naast een fix', () => {
+  assert.equal(draai(repoMet(['fix: a', 'feat(site): wijnpagina']), '--repo', 'NewData-BV/proef').uit, '1.12.0');
+});
+
+test('een uitroepteken geeft 2.0.0', () => {
+  assert.equal(draai(repoMet(['feat!: nieuw adres']), '--repo', 'NewData-BV/proef').uit, '2.0.0');
+});
+
+test('BREAKING CHANGE in de tekst geeft 2.0.0', () => {
+  const map = repoMet([]);
+  git(map, 'commit', '-q', '--allow-empty', '-m', 'fix: x', '-m', 'BREAKING CHANGE: oud adres weg');
+  assert.equal(draai(map, '--repo', 'NewData-BV/proef').uit, '2.0.0');
+});
+
+test('alleen docs, chore, ci, test en merges geeft leeg', () => {
+  const uitkomst = draai(repoMet(['docs: uitleg', 'chore: opruimen', 'ci: workflow', 'test: meer', "Merge branch 'x'"]), '--repo', 'NewData-BV/proef');
+  assert.deepEqual(uitkomst, { code: 0, uit: '', fout: '' });
+});
+
+test('een HEAD die al een versietag draagt geeft leeg', () => {
+  const map = repoMet(['feat: klaar']);
+  git(map, 'tag', 'v1.12.0');
+  assert.deepEqual(draai(map, '--repo', 'NewData-BV/proef'), { code: 0, uit: '', fout: '' });
+});
+
+test('zonder versietag stopt het met een fout die de repo noemt', () => {
+  const uitkomst = draai(repoMet(['fix: a'], { begintag: null }), '--repo', 'NewData-BV/proef');
+  assert.equal(uitkomst.code, 1);
+  assert.equal(uitkomst.uit, '');
+  assert.match(uitkomst.fout, /NewData-BV\/proef heeft nog geen versietag/);
+});
+
+test('de notities groeperen de commits sinds de vorige tag en de titel is de eerste feat', () => {
+  const map = repoMet(['fix: kaartkop past', 'docs: uitleg', 'feat: wijnpagina', 'refactor: kleiner']);
+  git(map, 'tag', 'v1.12.0');
+  assert.equal(draai(map, '--titel', 'v1.12.0').uit, 'v1.12.0 - wijnpagina');
+  assert.equal(draai(map, '--notities', 'v1.12.0').uit, '### Toegevoegd\n\n- wijnpagina\n\n### Opgelost\n\n- kaartkop past\n\n### Gewijzigd\n\n- kleiner');
+});
