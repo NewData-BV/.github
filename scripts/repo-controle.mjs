@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -149,7 +149,7 @@ function doelen(argumenten) {
   throw new Error('gebruik: repo-controle.mjs --map <pad> [--naam <naam>] | --repo <eigenaar/naam> | --org <org>');
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     let isRood = false;
     for (const { naam, lees } of doelen(process.argv.slice(2))) {

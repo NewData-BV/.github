@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const GEEN_VERSIE = new Set(['docs', 'chore', 'ci', 'test']);
@@ -106,7 +106,7 @@ export function uitvoeren(argumenten) {
   return volgendeVersie(map, repo);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     const uitkomst = uitvoeren(process.argv.slice(2));
     if (uitkomst) process.stdout.write(uitkomst.endsWith('\n') ? uitkomst : `${uitkomst}\n`);

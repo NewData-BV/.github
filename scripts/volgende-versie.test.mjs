@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'volgende-versie.mjs');
+const HIER = dirname(fileURLToPath(import.meta.url));
+const SCRIPT = join(HIER, 'volgende-versie.mjs');
 
 function git(map, ...args) {
   const uitkomst = spawnSync('git', args, { cwd: map, encoding: 'utf8' });
@@ -71,4 +72,14 @@ test('de notities groeperen de commits sinds de vorige tag en de titel is de eer
   git(map, 'tag', 'v1.12.0');
   assert.equal(draai(map, '--titel', 'v1.12.0').uit, 'v1.12.0 - wijnpagina');
   assert.equal(draai(map, '--notities', 'v1.12.0').uit, '### Toegevoegd\n\n- wijnpagina\n\n### Opgelost\n\n- kaartkop past\n\n### Gewijzigd\n\n- kleiner');
+});
+
+test('het script draait ook als het via een symlinkpad wordt aangeroepen', () => {
+  const map = mkdtempSync(join(tmpdir(), 'symlink-'));
+  const link = join(map, 'scripts');
+  symlinkSync(HIER, link);
+  const uitkomst = spawnSync(process.execPath, [join(link, 'volgende-versie.mjs'), '--repo', 'proef'], { cwd: repoMet([], { begintag: '' }), encoding: 'utf8' });
+  rmSync(map, { recursive: true, force: true });
+  assert.equal(uitkomst.stdout.trim(), '');
+  assert.equal(uitkomst.status, 1);
 });

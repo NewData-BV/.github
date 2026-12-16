@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { controleer } from './repo-controle.mjs';
 
 const HIER = dirname(fileURLToPath(import.meta.url));
@@ -66,4 +68,13 @@ test('zonder --map, --repo of --org stopt het met afsluitcode 2', () => {
   const uitkomst = spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8' });
   assert.equal(uitkomst.status, 2);
   assert.match(uitkomst.stderr, /^repo-controle: gebruik:/);
+});
+
+test('het script draait ook als het via een symlinkpad wordt aangeroepen', () => {
+  const map = mkdtempSync(join(tmpdir(), 'symlink-'));
+  const link = join(map, 'scripts');
+  symlinkSync(HIER, link);
+  const uitkomst = spawnSync(process.execPath, [join(link, 'repo-controle.mjs'), '--map', join(FIXTURES, 'goed')], { encoding: 'utf8' });
+  rmSync(map, { recursive: true, force: true });
+  assert.deepEqual({ code: uitkomst.status, uit: uitkomst.stdout.trim() }, { code: 0, uit: 'goed: ok' });
 });
