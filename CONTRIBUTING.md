@@ -29,3 +29,10 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 - Op het bord `NewData-BV/2` vul je bij elk issue en elke PR altijd Status, Size, Estimate, Iteration (de lopende sprint) en milestone in. Een concept-PR staat op In progress.
 - Controleer met `gh pr view <nummer> --json labels,milestone,projectItems,assignees,reviewRequests` en het item op het bord dat geen veld leeg is.
 - Een PR opent als concept (`gh pr create --draft`) en gaat pas op klaar als hij gemerged mag worden.
+
+## Release en CI
+- Een release is alleen een tag op de nieuwste standaardbranch, gezet door `.github/workflows/versie.yml` uit deze repo. Er gaat geen versiecommit naar `main` en er is geen releasebranch of bot. De versie volgt uit de Conventional Commits sinds de vorige tag; alleen `docs`, `chore`, `ci` of `test` geeft geen versie.
+- CI draait alleen op een PR die klaar staat: elke job heeft `if: github.event.pull_request.draft == false`, met `cancel-in-progress` per PR.
+- Er draait geen CI op een push naar `main`; de releaseworkflow test zelf voordat hij tagt.
+- `.claude/settings.json` zet de attributie uit: `"attribution": {"commit": "", "pr": "", "sessionUrl": false}`.
+- Controle voor alle repos: `node scripts/repo-controle.mjs --org NewData-BV` in deze repo; per repo staat er `ok` of de fout met bestand en regel.

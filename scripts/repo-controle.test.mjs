@@ -1,0 +1,100 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { controleer } from './repo-controle.mjs';
+
+const HIER = dirname(fileURLToPath(import.meta.url));
+const SCRIPT = join(HIER, 'repo-controle.mjs');
+const FIXTURES = join(HIER, 'fixtures', 'repo-controle');
+const INSTELLINGEN = '{"attribution": {"commit": "", "pr": "", "sessionUrl": false}}';
+const RELEASE = 'on:\n  push:\n    branches: [main]\njobs:\n  versie:\n    uses: NewData-BV/.github/.github/workflows/versie.yml@0123456789abcdef0123456789abcdef01234567 # main\n';
+
+function controleerMap(geval, ...extra) {
+  const uitkomst = spawnSync(process.execPath, [SCRIPT, '--map', join(FIXTURES, geval), ...extra], { encoding: 'utf8' });
+  return { code: uitkomst.status, uit: uitkomst.stdout.trim() };
+}
+
+test('een repo met attributie uit, release via versie.yml en CI met conceptfilter is ok', () => {
+  assert.deepEqual(controleerMap('goed'), { code: 0, uit: 'goed: ok' });
+});
+
+test('attributie die niet uit staat is een fout met bestand en regel', () => {
+  const { code, uit } = controleerMap('zonder-attributie');
+  assert.equal(code, 1);
+  assert.match(uit, /^zonder-attributie: \.claude\/settings\.json:1 attributie staat niet uit/);
+});
+
+test('CI zonder conceptfilter is een fout op de regel van pull_request', () => {
+  const { code, uit } = controleerMap('ci-zonder-concept');
+  assert.equal(code, 1);
+  assert.equal(uit, 'ci-zonder-concept: .github/workflows/ci.yml:7 CI draait ook op een concept-PR in job controles; zet if: github.event.pull_request.draft == false');
+});
+
+test('CI op een push naar main is een fout op de regel van push', () => {
+  const { code, uit } = controleerMap('ci-op-push-main');
+  assert.equal(code, 1);
+  assert.equal(uit, 'ci-op-push-main: .github/workflows/ci.yml:5 CI draait op een push naar een branch; alleen een PR die klaar staat start CI');
+});
+
+test('een release die naar main duwt is een fout op de regel van de push', () => {
+  const { code, uit } = controleerMap('release-naar-main');
+  assert.equal(code, 1);
+  assert.equal(uit, 'release-naar-main: .github/workflows/release.yml:13 duwt naar main; de ruleset eist een PR, zet alleen een tag via versie.yml');
+});
+
+test('een repo zonder release is een fout, behalve .github en .github-private', () => {
+  assert.match(controleerMap('zonder-release').uit, /^zonder-release: \.github\/workflows:1 geen release via NewData-BV\/\.github\/\.github\/workflows\/versie\.yml@<sha>$/);
+  assert.deepEqual(controleerMap('zonder-release', '--naam', '.github'), { code: 0, uit: '.github: ok' });
+  assert.deepEqual(controleerMap('zonder-release', '--naam', '.github-private'), { code: 0, uit: '.github-private: ok' });
+});
+
+test('een kale push-trigger is CI op elke branch, een push op alleen tags niet', () => {
+  const kaal = controleer('x', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE, '.github/workflows/checks.yml': 'on:\n  push:\n  pull_request:\njobs:\n  een:\n    runs-on: ubuntu-latest\n' });
+  assert.deepEqual(kaal.map(({ regel, fout }) => [regel, fout.split(';')[0]]), [[5, 'CI draait ook op een concept-PR in job een'], [2, 'CI draait op een push naar een branch']]);
+  const tags = controleer('x', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE, '.github/workflows/mac.yml': "on:\n  push:\n    tags:\n      - 'v*'\njobs: {}\n" });
+  assert.deepEqual(tags, []);
+});
+
+test('een inline trigger [push, pull_request] geeft beide fouten', () => {
+  const fouten = controleer('x', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE, '.github/workflows/ci.yml': 'on: [push, pull_request]\njobs:\n  een:\n    runs-on: ubuntu-latest\n' });
+  assert.equal(fouten.length, 2);
+});
+
+test('zonder --map, --repo of --org stopt het met afsluitcode 2', () => {
+  const uitkomst = spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8' });
+  assert.equal(uitkomst.status, 2);
+  assert.match(uitkomst.stderr, /^repo-controle: gebruik:/);
+});
+
+test('het script draait ook als het via een symlinkpad wordt aangeroepen', () => {
+  const map = mkdtempSync(join(tmpdir(), 'symlink-'));
+  const link = join(map, 'scripts');
+  symlinkSync(HIER, link);
+  const uitkomst = spawnSync(process.execPath, [join(link, 'repo-controle.mjs'), '--map', join(FIXTURES, 'goed')], { encoding: 'utf8' });
+  rmSync(map, { recursive: true, force: true });
+  assert.deepEqual({ code: uitkomst.status, uit: uitkomst.stdout.trim() }, { code: 0, uit: 'goed: ok' });
+});
+
+test('een kale git push in een werkstroom duwt naar main', () => {
+  const fouten = controleer('voorbeeld', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE + '      - run: git commit -am x && git push\n' });
+  assert.deepEqual(fouten.map((fout) => fout.fout.split(';')[0]), ['duwt naar main']);
+});
+
+test('elke job van een PR-werkstroom heeft het conceptfilter nodig', () => {
+  const ci = 'on:\n  pull_request:\njobs:\n  een:\n    if: github.event.pull_request.draft == false\n    runs-on: ubuntu-latest\n  twee:\n    runs-on: ubuntu-latest\n';
+  const fouten = controleer('voorbeeld', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE, '.github/workflows/ci.yml': ci });
+  assert.deepEqual(fouten.map(({ bestand, regel }) => `${bestand}:${regel}`), ['.github/workflows/ci.yml:7']);
+});
+
+test('triggers met vier spaties inspringing of in lijstvorm worden ook gelezen', () => {
+  const vierSpaties = 'on:\n    push:\n        branches: [main]\njobs:\n  een:\n    runs-on: ubuntu-latest\n';
+  const lijst = 'on:\n  - push\njobs:\n  een:\n    runs-on: ubuntu-latest\n';
+  for (const ci of [vierSpaties, lijst]) {
+    const fouten = controleer('voorbeeld', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE, '.github/workflows/ci.yml': ci });
+    assert.deepEqual(fouten.map(({ bestand, regel }) => `${bestand}:${regel}`), ['.github/workflows/ci.yml:2']);
+  }
+});

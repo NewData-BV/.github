@@ -1,0 +1,95 @@
+name: Vrijgeven
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "De versietag waarvan de GitHub Release gemaakt of bijgewerkt wordt"
+        type: string
+        required: true
+      runner:
+        description: 'Runnerlabels als JSON-lijst, bijvoorbeeld ["self-hosted","newdata-vps"]'
+        type: string
+        default: '["ubuntu-latest"]'
+      extra:
+        description: "Vrije tekst die onder --- na de notities komt"
+        type: string
+        default: ""
+      mag-falen:
+        description: "true: een mislukte release maakt de run niet rood, bijvoorbeeld na een geslaagde uitrol"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  vrijgeven:
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .newdata-gedeeld
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: GitHub Release aanmaken of bijwerken
+        continue-on-error: ${{ inputs.mag-falen }}
+        env:
+          TAG: ${{ inputs.tag }}
+          EXTRA: ${{ inputs.extra }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          GITHUB_API() {
+            curl -fsS --max-time 30 \
+              -K <(printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN") \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$@"
+          }
+          API="https://api.github.com/repos/$GH_REPO"
+          if ! GITHUB_API -o /dev/null "$API/git/ref/tags/$TAG" 2>/dev/null; then
+            echo "STOP: tag $TAG staat niet op origin; een release zonder tag is een fout." >&2
+            exit 1
+          fi
+          export TITEL NOTITIES="$RUNNER_TEMP/notities.md"
+          TITEL="$(node .newdata-gedeeld/scripts/volgende-versie.mjs --titel "$TAG")"
+          {
+            node .newdata-gedeeld/scripts/volgende-versie.mjs --notities "$TAG"
+            if [ -n "$EXTRA" ]; then
+              printf '\n---\n\n%s\n' "$EXTRA"
+            fi
+          } > "$NOTITIES"
+          node -e '
+            const { readFileSync } = require("node:fs");
+            process.stdout.write(JSON.stringify({
+              tag_name: process.env.TAG,
+              name: process.env.TITEL,
+              body: readFileSync(process.env.NOTITIES, "utf8"),
+              make_latest: "true",
+            }));
+          ' > "$RUNNER_TEMP/release.json"
+          if BESTAANDE_RELEASE="$(GITHUB_API "$API/releases/tags/$TAG" 2>/dev/null)"; then
+            RELEASE_ID="$(node -p 'JSON.parse(process.argv[1]).id' "$BESTAANDE_RELEASE")"
+            GITHUB_API -o /dev/null -X PATCH --data-binary "@$RUNNER_TEMP/release.json" "$API/releases/$RELEASE_ID"
+          else
+            GITHUB_API -o /dev/null -X POST --data-binary "@$RUNNER_TEMP/release.json" "$API/releases"
+          fi
+          echo "release $TAG: https://github.com/$GH_REPO/releases/tag/$TAG"
