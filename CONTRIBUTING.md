@@ -26,7 +26,6 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 - Een PR lost één ding op en noemt zijn issue met `Closes #<nummer>`.
 - De tekst volgt de PR-template: Waarom, Wat verandert, Keuzes, Controle.
 - Een PR krijgt dezelfde labels, milestone en project als zijn issue, en de auteur als toegewezene.
-- Op het bord `NewData-BV/2` vul je bij issue en PR Status, Size en Estimate in, en Iteration als er een lopende is. Een concept-PR staat op In progress.
-- Laat een milestone alleen leeg als geen enkele past, en zeg dat in de PR.
+- Op het bord `NewData-BV/2` vul je bij elk issue en elke PR altijd Status, Size, Estimate, Iteration (de lopende sprint) en milestone in. Een concept-PR staat op In progress.
 - Controleer met `gh pr view <nummer> --json labels,milestone,projectItems,assignees,reviewRequests` en het item op het bord dat geen veld leeg is.
 - Een PR opent als concept (`gh pr create --draft`) en gaat pas op klaar als hij gemerged mag worden.
