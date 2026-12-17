@@ -21,6 +21,7 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 - Type is `feat`, `fix`, `refactor`, `test`, `docs`, `ci` of `chore`.
 - Het onderwerp is Nederlands, in kleine letters, hoogstens 72 tekens, en zegt wat er voor de gebruiker verandert.
 - De PR-titel wordt de squashcommit op `main`.
+- Een commit, PR-tekst en squashbericht hebben geen `Co-authored-by` van Claude en geen "Generated with/by Claude Code". Staat het er toch, haal het weg voor je commit of merget.
 
 ## Pull requests
 - Een PR lost één ding op en noemt zijn issue met `Closes #<nummer>`.
