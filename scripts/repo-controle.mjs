@@ -10,6 +10,7 @@ const INSTELLINGEN = '.claude/settings.json';
 const WERKSTROMEN = '.github/workflows';
 const VERSIESTAP = 'NewData-BV/.github/.github/workflows/versie.yml@';
 const CONCEPTFILTER = 'github.event.pull_request.draft == false';
+const ALLEEN_NACHTRUN = /^    if: (?:\$\{\{ )?github\.event_name == 'schedule'(?: &&| \}\}|$)/m;
 const PUSH_NAAR_MAIN = /git push\b.*\b(?:HEAD:)?(?:refs\/heads\/)?main\b/;
 const KALE_PUSH = /\bgit push(?:\s+-[-\w=]+)*(?:\s+\w+)?\s*(?:$|&&|;|\|\|)/;
 
@@ -78,7 +79,7 @@ function controleerWerkstroom(pad, tekst) {
   const triggers = leesTriggers(tekst);
   const pullRequest = triggers.find((trigger) => trigger.naam === 'pull_request' || trigger.naam === 'pull_request_target');
   if (pullRequest) {
-    for (const job of leesJobs(tekst).filter((job) => !job.blok.includes(CONCEPTFILTER))) {
+    for (const job of leesJobs(tekst).filter((job) => !job.blok.includes(CONCEPTFILTER) && !ALLEEN_NACHTRUN.test(job.blok))) {
       fouten.push({ bestand: pad, regel: job.regel, fout: `CI draait ook op een concept-PR in job ${job.naam}; zet if: ${CONCEPTFILTER}` });
     }
   }

@@ -98,3 +98,15 @@ test('triggers met vier spaties inspringing of in lijstvorm worden ook gelezen',
     assert.deepEqual(fouten.map(({ bestand, regel }) => `${bestand}:${regel}`), ['.github/workflows/ci.yml:2']);
   }
 });
+
+test('een job die alleen op de nachtrun draait, heeft geen conceptfilter nodig', () => {
+  const ci = "on:\n  pull_request:\n  schedule:\n    - cron: '0 2 * * *'\njobs:\n  nacht:\n    if: github.event_name == 'schedule'\n    runs-on: ubuntu-latest\n  nacht-en-meer:\n    if: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}\n    runs-on: ubuntu-latest\n";
+  const fouten = controleer('voorbeeld', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE, '.github/workflows/ci.yml': ci });
+  assert.deepEqual(fouten, []);
+});
+
+test('een job die ook buiten de nachtrun kan draaien, heeft het conceptfilter wel nodig', () => {
+  const ci = "on:\n  pull_request:\n  schedule:\n    - cron: '0 2 * * *'\njobs:\n  of:\n    if: github.event_name == 'schedule' || github.event_name == 'pull_request'\n    runs-on: ubuntu-latest\n  niet:\n    if: github.event_name != 'schedule'\n    runs-on: ubuntu-latest\n  stap:\n    runs-on: ubuntu-latest\n    steps:\n      - if: github.event_name == 'schedule'\n        run: echo nacht\n";
+  const fouten = controleer('voorbeeld', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE, '.github/workflows/ci.yml': ci });
+  assert.deepEqual(fouten.map(({ regel, fout }) => [regel, fout.split(';')[0]]), [[6, 'CI draait ook op een concept-PR in job of'], [9, 'CI draait ook op een concept-PR in job niet'], [12, 'CI draait ook op een concept-PR in job stap']]);
+});
