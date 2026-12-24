@@ -5,7 +5,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { controleer } from './repo-controle.mjs';
+import { controleer, controleerLabels } from './repo-controle.mjs';
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HIER, 'repo-controle.mjs');
@@ -109,4 +109,13 @@ test('een job die ook buiten de nachtrun kan draaien, heeft het conceptfilter we
   const ci = "on:\n  pull_request:\n  schedule:\n    - cron: '0 2 * * *'\njobs:\n  of:\n    if: github.event_name == 'schedule' || github.event_name == 'pull_request'\n    runs-on: ubuntu-latest\n  niet:\n    if: github.event_name != 'schedule'\n    runs-on: ubuntu-latest\n  stap:\n    runs-on: ubuntu-latest\n    steps:\n      - if: github.event_name == 'schedule'\n        run: echo nacht\n";
   const fouten = controleer('voorbeeld', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE, '.github/workflows/ci.yml': ci });
   assert.deepEqual(fouten.map(({ regel, fout }) => [regel, fout.split(';')[0]]), [[6, 'CI draait ook op een concept-PR in job of'], [9, 'CI draait ook op een concept-PR in job niet'], [12, 'CI draait ook op een concept-PR in job stap']]);
+});
+
+test('een repo zonder een gedeeld label is een fout per ontbrekend label', () => {
+  const fouten = controleerLabels(['accessibility', 'backend']);
+  assert.deepEqual(fouten.map(({ fout }) => fout), ['label dependencies ontbreekt', 'label security ontbreekt']);
+});
+
+test('een repo met alle gedeelde labels en eigen labels is goed', () => {
+  assert.deepEqual(controleerLabels(['accessibility', 'backend', 'dependencies', 'security']), []);
 });

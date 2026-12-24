@@ -6,6 +6,7 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ZONDER_RELEASE = new Set(['.github', '.github-private']);
+const GEDEELDE_LABELS = ['accessibility', 'dependencies', 'security'];
 const INSTELLINGEN = '.claude/settings.json';
 const WERKSTROMEN = '.github/workflows';
 const VERSIESTAP = 'NewData-BV/.github/.github/workflows/versie.yml@';
@@ -101,6 +102,11 @@ export function controleer(naam, bestanden) {
   return fouten;
 }
 
+export function controleerLabels(labels) {
+  return GEDEELDE_LABELS.filter((label) => !labels.includes(label))
+    .map((label) => ({ bestand: 'labels', regel: 1, fout: `label ${label} ontbreekt` }));
+}
+
 export function leesMap(map) {
   const bestanden = {};
   const instellingen = join(map, INSTELLINGEN);
@@ -139,6 +145,12 @@ export function leesGitHub(repo) {
   return bestanden;
 }
 
+function leesLabels(repo) {
+  const labels = gh(['api', '--paginate', `repos/${repo}/labels`, '--jq', '.[].name']);
+  if (labels === undefined) throw new Error(`${repo}: labels gaven 404`);
+  return labels.split('\n').filter(Boolean);
+}
+
 function reposVan(org) {
   return gh(['api', '--paginate', `orgs/${org}/repos`, '--jq', '.[] | select(.archived | not) | .full_name']).split('\n').filter(Boolean).sort();
 }
@@ -160,17 +172,17 @@ function doelen(argumenten) {
   const map = waarde(argumenten, '--map');
   if (map) return [{ naam: waarde(argumenten, '--naam') ?? basename(resolve(map)), lees: () => leesMap(map) }];
   const repo = waarde(argumenten, '--repo');
-  if (repo) return [{ naam: repo.split('/').pop(), lees: () => leesGitHub(repo) }];
+  if (repo) return [{ naam: repo.split('/').pop(), lees: () => leesGitHub(repo), labels: () => leesLabels(repo) }];
   const org = waarde(argumenten, '--org');
-  if (org) return reposVan(org).map((volledig) => ({ naam: volledig.split('/').pop(), lees: () => leesGitHub(volledig) }));
+  if (org) return reposVan(org).map((volledig) => ({ naam: volledig.split('/').pop(), lees: () => leesGitHub(volledig), labels: () => leesLabels(volledig) }));
   throw new Error('gebruik: repo-controle.mjs --map <pad> [--naam <naam>] | --repo <eigenaar/naam> | --org <org>');
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     let isRood = false;
-    for (const { naam, lees } of doelen(process.argv.slice(2))) {
-      const fouten = controleer(naam, lees());
+    for (const { naam, lees, labels } of doelen(process.argv.slice(2))) {
+      const fouten = [...controleer(naam, lees()), ...(labels ? controleerLabels(labels()) : [])];
       if (fouten.length) isRood = true;
       console.log(formatteer(naam, fouten));
     }
