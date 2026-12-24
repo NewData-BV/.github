@@ -6,7 +6,9 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 - Maak een issue met een formulier: Fout melden, Taak of Wens. Via `gh` zet je zelf het type (`Bug`, `Task` of `Feature`) en het project `NewData-BV/2`, net als het formulier.
 - De titel zegt in gewone woorden wat er mis is of wat er moet komen.
 - De tekst heeft deze koppen, in deze volgorde: `## Uitkomst` (één zin, wat de gebruiker merkt), `## Probleem`, `## Na te doen` (alleen bij een fout: genummerde stappen met `**Verwacht:**` en `**Werkelijk:**`), `## Wat de code nu doet` (feiten met `bestand:regel`), `## Klaar als` (punten die je kunt testen, met `- [ ]`), en alleen met inhoud `## Buiten scope` en `## Verwijzingen`.
-- Type, labels, milestone, prioriteit, grootte, status en toegewezene staan in hun veld op GitHub, niet in de tekst.
+- Vul bij een issue drie velden in: Priority, Estimate (uren) en milestone (het onderdeel van het product). Ze staan in hun veld op GitHub, niet in de tekst.
+- Het formulier zet het type. Iteration vul je pas in als je het werk in een sprint plant. Size, Start date en Target date vul je niet in.
+- Een label is alleen nodig als het iets zegt wat type en milestone niet zeggen. Elke repo heeft `accessibility`, `dependencies` en `security`; `scripts/repo-controle.mjs` controleert dat.
 
 ## Branches
 - Werk nooit direct op `main`. Elke wijziging gaat via een branch en een PR.
@@ -26,9 +28,8 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 ## Pull requests
 - Een PR lost één ding op en noemt zijn issue met `Closes #<nummer>`.
 - De tekst volgt de PR-template: Waarom, Wat verandert, Keuzes, Controle.
-- Een PR krijgt dezelfde labels, milestone en project als zijn issue, en de auteur als toegewezene.
-- Op het bord `NewData-BV/2` vul je bij elk issue en elke PR altijd Status, Size, Estimate, Iteration (de lopende sprint) en milestone in. Een concept-PR staat op In progress.
-- Controleer met `gh pr view <nummer> --json labels,milestone,projectItems,assignees,reviewRequests` en het item op het bord dat geen veld leeg is.
+- Een PR krijgt de milestone van zijn issue en de auteur als toegewezene. Priority, Estimate en Iteration staan alleen op het issue.
+- Staat de PR op het bord `NewData-BV/2`, dan staat een concept op In progress.
 - Een PR opent als concept (`gh pr create --draft`) en gaat pas op klaar als hij gemerged mag worden.
 
 ## Release en CI
