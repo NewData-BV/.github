@@ -5,7 +5,7 @@ on:
 
 jobs:
   regels:
-    if: github.event.pull_request.draft == false
+    if: vars.CI_OVERSLAAN != 'true' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     steps:
       - run: echo regels

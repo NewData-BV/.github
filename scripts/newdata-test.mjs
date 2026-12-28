@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -605,6 +605,7 @@ function draai(repo, keuzes, { isGeraakt, afsplitsing, meld }) {
     if (fout) meldRood(laag.naam, `${fout}, ${aantal}, ${uitslag.seconden} s`, uitslag.tekst, log);
     else meld(`${laag.naam}: ${aantal}, ${uitslag.seconden} s`);
   });
+  if (!isRood) rmSync(map, { recursive: true, force: true });
   return isRood ? 1 : 0;
 }
 

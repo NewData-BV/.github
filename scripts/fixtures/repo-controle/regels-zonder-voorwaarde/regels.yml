@@ -1,0 +1,11 @@
+name: regels
+
+on:
+  pull_request:
+
+jobs:
+  regels:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo regels
