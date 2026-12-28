@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cpSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { controleer, controleerGedeeldeRegels, controleerHoofdinstructie, controleerLabels } from './repo-controle.mjs';
+import { controleer, controleerGedeeldeBestanden, controleerHoofdinstructie, controleerLabels, controleerTestafspraken } from './repo-controle.mjs';
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HIER, 'repo-controle.mjs');
@@ -13,12 +13,17 @@ const FIXTURES = join(HIER, 'fixtures', 'repo-controle');
 const INSTELLINGEN = '{"attribution": {"commit": "", "pr": "", "sessionUrl": false}}';
 const RELEASE = 'on:\n  push:\n    branches: [main]\njobs:\n  versie:\n    uses: NewData-BV/.github/.github/workflows/versie.yml@0123456789abcdef0123456789abcdef01234567 # main\n';
 
+const SCRIPTPAD = 'scripts/newdata-test.mjs';
+const SKILLPAD = '.claude/skills/newdata-stresstest/SKILL.md';
+
 function metInstructies(geval, doe) {
   const map = mkdtempSync(join(tmpdir(), 'repo-controle-'));
   const repo = join(map, geval);
   try {
     cpSync(join(FIXTURES, geval), repo, { recursive: true });
     cpSync(join(HIER, '..', '.claude', 'rules'), join(repo, '.claude', 'rules'), { recursive: true });
+    for (const pad of [SCRIPTPAD, SKILLPAD]) cpSync(join(HIER, '..', pad), join(repo, pad));
+    cpSync(join(FIXTURES, 'gedeeld'), repo, { recursive: true });
     writeFileSync(join(repo, 'CLAUDE.md'), '# Voorbeeld\n');
     return doe(repo);
   } finally {
@@ -27,7 +32,14 @@ function metInstructies(geval, doe) {
 }
 
 function controleerMap(geval, ...extra) {
-  const uitkomst = metInstructies(geval, (repo) => spawnSync(process.execPath, [SCRIPT, '--map', repo, ...extra], { encoding: 'utf8' }));
+  return controleerAangepast(geval, () => {}, ...extra);
+}
+
+function controleerAangepast(geval, pasAan, ...extra) {
+  const uitkomst = metInstructies(geval, (repo) => {
+    pasAan(repo);
+    return spawnSync(process.execPath, [SCRIPT, '--map', repo, ...extra], { encoding: 'utf8' });
+  });
   return { code: uitkomst.status, uit: uitkomst.stdout.trim() };
 }
 
@@ -135,18 +147,18 @@ test('een repo met alle gedeelde labels en eigen labels is goed', () => {
 
 test('een gedeelde regel die ontbreekt of afwijkt, meldt het commando dat hem ophaalt', () => {
   const bron = { '.claude/rules/newdata-a.md': 'a\n', '.claude/rules/newdata-b.md': 'b\n' };
-  const fouten = controleerGedeeldeRegels({ '.claude/rules/newdata-b.md': 'anders\n' }, bron);
+  const fouten = controleerGedeeldeBestanden('voorbeeld', { '.claude/rules/newdata-b.md': 'anders\n' }, bron);
   assert.deepEqual(fouten.map(({ bestand, fout }) => [bestand, fout.split(';')[0]]), [['.claude/rules/newdata-a.md', 'ontbreekt'], ['.claude/rules/newdata-b.md', 'wijkt af van NewData-BV/.github']]);
   assert.match(fouten[0].fout, /gh api repos\/NewData-BV\/\.github\/contents\/\.claude\/rules\/newdata-a\.md .* > \.claude\/rules\/newdata-a\.md$/);
 });
 
 test('een gelijke gedeelde regel is goed, ook met regeleinden van Windows', () => {
   const pad = '.claude/rules/newdata-a.md';
-  assert.deepEqual(controleerGedeeldeRegels({ [pad]: 'a\r\nb\r\n' }, { [pad]: 'a\nb\n' }), []);
+  assert.deepEqual(controleerGedeeldeBestanden('voorbeeld', { [pad]: 'a\r\nb\r\n' }, { [pad]: 'a\nb\n' }), []);
 });
 
 test('een gedeelde regel die uit de bron weg is, moet ook uit de repo weg', () => {
-  const fouten = controleerGedeeldeRegels({ '.claude/rules/newdata-oud.md': 'x' }, {});
+  const fouten = controleerGedeeldeBestanden('voorbeeld', { '.claude/rules/newdata-oud.md': 'x' }, {});
   assert.deepEqual(fouten.map(({ bestand }) => bestand), ['.claude/rules/newdata-oud.md']);
 });
 
@@ -155,4 +167,39 @@ test('een CLAUDE.md die ontbreekt, te groot is of een bestand meelaadt, is een f
   assert.equal(controleerHoofdinstructie(undefined)[0].fout, 'ontbreekt');
   assert.match(controleerHoofdinstructie('x'.repeat(10_001))[0].fout, /^is 10001 bytes, hoogstens 10000;/);
   assert.deepEqual(controleerHoofdinstructie('# Kop\n\n@context.md\n').map(({ regel, fout }) => [regel, fout.split(' in elke')[0]]), [[3, 'laadt context.md']]);
+});
+
+test('een afwijkend testscript en een ontbrekende skill melden het commando dat ze ophaalt', () => {
+  const { code, uit } = controleerAangepast('goed', (repo) => {
+    writeFileSync(join(repo, SCRIPTPAD), 'anders\n');
+    rmSync(join(repo, SKILLPAD));
+  });
+  assert.equal(code, 1);
+  assert.match(uit, /scripts\/newdata-test\.mjs:1 wijkt af van NewData-BV\/\.github; .* > scripts\/newdata-test\.mjs$/);
+  assert.match(uit, /SKILL\.md:1 ontbreekt; haal hem op met: mkdir -p \.claude\/skills\/newdata-stresstest && gh api .* > \.claude\/skills\/newdata-stresstest\/SKILL\.md/);
+});
+
+test('een repo zonder newdata-test.json, regels.yml en kopieën is een fout, behalve .github en .github-private', () => {
+  const leeg = (repo) => ['newdata-test.json', '.github/workflows/regels.yml', '.claude/rules', SCRIPTPAD, SKILLPAD].forEach((pad) => rmSync(join(repo, pad), { recursive: true }));
+  const { code, uit } = controleerAangepast('goed', leeg);
+  assert.equal(code, 1);
+  assert.match(uit, /newdata-test\.json:1 ontbreekt/);
+  assert.match(uit, /\.github\/workflows\/regels\.yml:1 ontbreekt/);
+  for (const naam of ['.github', '.github-private']) assert.deepEqual(controleerAangepast('goed', leeg, '--naam', naam), { code: 0, uit: `${naam}: ok` });
+});
+
+test('een kopie die er in een centrale repo wel staat, mag niet afwijken', () => {
+  assert.equal(controleerGedeeldeBestanden('.github-private', { [SCRIPTPAD]: 'a' }, { [SCRIPTPAD]: 'b', [SKILLPAD]: 'c' }).length, 1);
+});
+
+test('een eigen kop Testen is een fout op elke kopdiepte, behalve in newdata-testen.md', () => {
+  const { uit } = controleerAangepast('goed', (repo) => {
+    mkdirSync(join(repo, '.claude', 'rules', 'diep'));
+    writeFileSync(join(repo, 'CLAUDE.md'), '# Voorbeeld\n\n## Testen\n');
+    writeFileSync(join(repo, '.claude', 'rules', 'diep', 'eigen.md'), '### testen\r\n');
+  });
+  assert.match(uit, /\.claude\/rules\/diep\/eigen\.md:1 heeft eigen testregels/);
+  assert.match(uit, /CLAUDE\.md:3 heeft eigen testregels/);
+  const kop = { 'CLAUDE.md': '## Testen van vacatures\n', '.claude/rules/newdata-testen.md': '## Testen\n' };
+  assert.deepEqual(controleerTestafspraken('.github', kop), []);
 });
