@@ -718,10 +718,10 @@ function timernamen(tekst) {
   });
 }
 
-function zoekTimerwachten(taal, tekst) {
+function zoekTimerwachten(taal, tekst, timers) {
   const patronen = taal === 'cs' ? [CS_WACHT, CS_WACHT_TIJDSDUUR] : [];
   if (taal === 'js') {
-    const namen = timernamen(tekst).map((naam) => naam.replace(/[.$]/g, '\\$&'));
+    const namen = timers.map((naam) => naam.replace(/[.$]/g, '\\$&'));
     patronen.push(JS_TIMERBELOFTE, ...namen.map((naam) => new RegExp(String.raw`(?<![\w.$])${naam}\s*\(\s*${GETAL}\s*[,)]`, 'g')));
   }
   const regels = tekst.split('\n');
@@ -758,6 +758,62 @@ export function zoekTijdmetingen(tekst) {
   return gevonden;
 }
 
+const JS_COMMENTAAR = /\/\/[^\n]*|\/\*[\s\S]*?\*\//y;
+const JS_TEKST = /(['"])(?:\\[\s\S]|(?!\1)[^\\\n])*\1/y;
+const JS_REGEX = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*/y;
+const JS_SJABLOON = /(?:\\[\s\S]|\$(?!\{)|[^\\`$])*/y;
+const VOOR_REGEX = /(?:^|[(,=:[!&|?{;]|=>|\breturn)\s*$/;
+const PY_TEKST = /#[^\n]*|("""|''')(?:\\[\s\S]|(?!\1)[\s\S])*\1|(['"])(?:\\[\s\S]|(?!\2)[^\\\n])*\2/g;
+
+function wis(stuk) {
+  return stuk.replace(/[^\n]/g, ' ');
+}
+
+function wisBinnenin(stuk) {
+  return stuk[0] + wis(stuk.slice(1, -1)) + stuk.at(-1);
+}
+
+function zonderJsTekst(tekst) {
+  let uit = '';
+  const accolades = [];
+  const lees = (patroon) => {
+    patroon.lastIndex = uit.length;
+    return patroon.exec(tekst)?.[0];
+  };
+  const leesSjabloon = () => {
+    uit += wis(lees(JS_SJABLOON));
+    if (tekst[uit.length] === '`') uit += '`';
+    else if (uit.length < tekst.length) {
+      uit += '${';
+      accolades.push(0);
+    }
+  };
+  while (uit.length < tekst.length) {
+    const teken = tekst[uit.length];
+    const commentaar = teken === '/' ? lees(JS_COMMENTAAR) : undefined;
+    const regex = teken === '/' && !commentaar && VOOR_REGEX.test(uit.slice(-20)) ? lees(JS_REGEX) : undefined;
+    const letterlijk = teken === '"' || teken === "'" ? lees(JS_TEKST) : undefined;
+    if (commentaar) uit += wis(commentaar);
+    else if (regex ?? letterlijk) uit += wisBinnenin(regex ?? letterlijk);
+    else {
+      uit += teken;
+      if (teken === '`') leesSjabloon();
+      else if (teken === '{' && accolades.length) accolades[accolades.length - 1]++;
+      else if (teken === '}' && accolades.length && accolades[accolades.length - 1]-- === 0) {
+        accolades.pop();
+        leesSjabloon();
+      }
+    }
+  }
+  return uit;
+}
+
+const ALLEEN_CODE = {
+  js: zonderJsTekst,
+  cs: zonderTekst,
+  py: (tekst) => tekst.replace(PY_TEKST, (stuk) => (stuk[0] === '#' ? wis(stuk) : wisBinnenin(stuk))),
+};
+
 function taalVan(pad) {
   if (JS_BESTAND.test(pad)) return 'js';
   if (pad.endsWith('.cs')) return 'cs';
@@ -768,23 +824,24 @@ export function zoekOvertredingen(pad, tekst) {
   const taal = taalVan(pad);
   const gevonden = { alleen: [], overgeslagen: [], vasteWachttijd: [], tijdmeting: [] };
   if (!taal) return gevonden;
+  const code = ALLEEN_CODE[taal](tekst);
   for (const [soort, lijst] of Object.entries(VERBODEN[taal])) {
-    for (const treffer of lijst.flatMap((patroon) => [...tekst.matchAll(patroon)])) {
+    for (const treffer of lijst.flatMap((patroon) => [...code.matchAll(patroon)])) {
       if (soort === 'overgeslagen' && ISSUE.test(leesArgumenten(tekst, treffer.index + treffer[0].length))) continue;
       const seconden = Number(treffer.groups?.seconden || NaN);
       if (soort === 'vasteWachttijd' && seconden <= MAX_WACHT_SECONDEN) continue;
       gevonden[soort].push(regelnummer(tekst, treffer.index));
     }
   }
-  if (taal === 'js') for (const treffer of tekst.matchAll(JS_SKIP_OPTIE)) if (!ISSUE.test(treffer[0])) gevonden.overgeslagen.push(regelnummer(tekst, treffer.index));
+  if (taal === 'js') for (const treffer of code.matchAll(JS_SKIP_OPTIE)) if (!ISSUE.test(tekst.slice(treffer.index, treffer.index + treffer[0].length))) gevonden.overgeslagen.push(regelnummer(tekst, treffer.index));
   if (taal === 'cs') {
-    for (const treffer of tekst.matchAll(CS_ATTRIBUUT)) {
+    for (const treffer of code.matchAll(CS_ATTRIBUUT)) {
       const argumenten = leesArgumenten(tekst, treffer.index + treffer[0].length);
       if (/\bSkip\s*=/.test(argumenten) && !ISSUE.test(argumenten)) gevonden.overgeslagen.push(regelnummer(tekst, treffer.index));
     }
   }
-  gevonden.vasteWachttijd.push(...zoekTimerwachten(taal, tekst));
-  gevonden.tijdmeting = zoekTijdmetingen(tekst);
+  gevonden.vasteWachttijd.push(...zoekTimerwachten(taal, code, timernamen(tekst)));
+  gevonden.tijdmeting = zoekTijdmetingen(code);
   for (const soort of BEKENDE_SOORTEN) gevonden[soort] = [...gevonden[soort]].sort((links, rechts) => links - rechts);
   return gevonden;
 }

@@ -391,6 +391,40 @@ test('overslaan, alleen en vaste wachttijd worden per taal herkend', () => {
   assert.deepEqual(tel('test_a.py', '@unittest.skip("stuk")\n@unittest.skipIf(x, "zie #12")\ntime.sleep(0.05)\ntime.sleep(0.1)\ntime.sleep(PAUZE)\n'), { overgeslagen: [1], vasteWachttijd: [4, 5] });
 });
 
+test('een verboden patroon in tekst of commentaar telt niet, in code ernaast wel', () => {
+  const alle = (pad, regels) => Object.values(zoekOvertredingen(pad, regels.join('\n'))).flat();
+  assert.deepEqual(alle('a.test.ts', [
+    'controleer({ "a.spec.ts": "await page.waitForTimeout(10);\\n" });',
+    "const invoer = 'test.only(\\'a\\')';",
+    'const blok = `',
+    'it.skip("a", () => {});',
+    '`;',
+    "// it's test.only('a')",
+    'const quote = /["\'`]/;',
+    'const tekst = `a ${await page.waitForTimeout(10)} test.only( ${`x`} b`;',
+    "test.skip('stuk', () => {});",
+    "test.skip('stuk #12', () => {});",
+  ]), [9, 8]);
+  assert.deepEqual(alle('A.cs', [
+    'var invoer = "Thread.Sleep(500);";',
+    'var ruw = """',
+    '[Fact(Skip = "stuk")]',
+    'await Task.Delay(500);',
+    '""";',
+    'var pad = @"c:\\"; Thread.Sleep(500);',
+    '[Fact(Skip = "zie #12")]',
+  ]), [6]);
+  assert.deepEqual(alle('test_a.py', [
+    "invoer = 'time.sleep(5)'",
+    'blok = """',
+    '@unittest.skip("stuk")',
+    '"""',
+    "# it's time.sleep(5)",
+    'time.sleep(5)',
+    '@unittest.skip("zie #12")',
+  ]), [6]);
+});
+
 const wachttijden = (pad, regels) => zoekOvertredingen(pad, regels.join('\n')).vasteWachttijd;
 
 test('wachten via een timer telt als vaste wachttijd boven 0,05 seconde', () => {
