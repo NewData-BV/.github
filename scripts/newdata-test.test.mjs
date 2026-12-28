@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -272,6 +272,20 @@ test('--basis HEAD^1 op een mergecommit ziet alleen de wijziging van de PR', () 
   git(repo, 'merge', '-q', '--no-ff', '-m', 'samen', 'werk');
   const { uit } = run(['plan', '--basis', 'HEAD^1']);
   assert.match(uit, /^web: 1 testbestanden\n {2}web\/src\/mand\.test\.mjs\n/);
+}));
+
+test('de logmap is weg na een groene run en blijft na een rode', () => metRepo(NODE, ({ repo, run, wijzig }) => {
+  const tijdelijk = join(repo, '..', 'tijdelijk');
+  mkdirSync(tijdelijk);
+  const logmappen = () => readdirSync(tijdelijk).filter((naam) => /^newdata-test-/.test(naam));
+  const omgeving = { TMPDIR: tijdelijk, TMP: tijdelijk, TEMP: tijdelijk };
+  wijzig({ 'web/src/mand.mjs': "export { prijs } from './prijs.mjs';\n\n" });
+  const groen = run([], omgeving);
+  assert.equal(groen.code, 0, groen.uit + groen.fout);
+  assert.deepEqual(logmappen(), []);
+  wijzig({ 'web/src/prijs.mjs': 'export const prijs = 7;\n' });
+  assert.equal(run([], omgeving).code, 1);
+  assert.equal(logmappen().length, 1);
 }));
 
 test('groen geeft één regel, rood toont de fout en het pad van het log', () => metRepo(NODE, ({ run, wijzig }) => {
