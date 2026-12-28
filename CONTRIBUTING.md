@@ -35,11 +35,16 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 ## Release en CI
 - Een release is alleen een tag op de nieuwste standaardbranch, gezet door `.github/workflows/versie.yml` uit deze repo. Er gaat geen versiecommit naar de standaardbranch en er is geen releasebranch of bot. De versie volgt uit de Conventional Commits sinds de vorige tag; alleen `docs`, `chore`, `ci` of `test` geeft geen versie.
 - CI draait alleen op een PR die klaar staat: elke job heeft `if: github.event.pull_request.draft == false`, met `cancel-in-progress` per PR.
-- Er draait geen CI op een push naar de standaardbranch; de releaseworkflow test zelf voordat hij tagt.
+- Er draait geen CI op een push naar de standaardbranch. De gedeelde versiestap zet alleen een tag en test niet; de tests draaien op de PR en in de nachtronde.
 - `.claude/settings.json` zet de attributie uit: `"attribution": {"commit": "", "pr": "", "sessionUrl": false}`.
 - Controle voor alle repos: `node scripts/repo-controle.mjs --org NewData-BV` in deze repo; per repo staat er `ok` of de fout met bestand en regel.
 
+## Testen
+- Wanneer je test, welke test je schrijft en hoe: `.claude/rules/newdata-testen.md`. Andere algemene testregels zijn er niet.
+- `node scripts/newdata-test.mjs` draait de tests die je wijziging raakt. De lagen van een repo staan in `newdata-test.json`.
+
 ## Regels voor Claude Code
 - De regels die in elke repo gelden, staan in `.claude/rules/newdata-*.md` in deze repo. Elke repo heeft er een exacte kopie van, zodat Claude Code ze vanzelf laadt.
-- Wijzig een gedeelde regel alleen hier. De check `regels` op een PR in een andere repo meldt daarna wat afwijkt, met het commando dat de nieuwe versie ophaalt.
-- Een nieuwe repo krijgt die bestanden en `.github/workflows/regels.yml` uit een andere repo.
+- `scripts/newdata-test.mjs` en `.claude/skills/newdata-stresstest/SKILL.md` zijn net zo gedeeld: de bron staat hier, elke repo heeft een exacte kopie.
+- Wijzig een gedeeld bestand alleen hier. De check `regels` op een PR in een andere repo meldt daarna wat afwijkt, met het commando dat de nieuwe versie ophaalt.
+- Een nieuwe repo krijgt die bestanden en `.github/workflows/regels.yml` uit een andere repo, en een eigen `newdata-test.json`.

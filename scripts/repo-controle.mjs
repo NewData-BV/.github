@@ -2,15 +2,20 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ZONDER_RELEASE = new Set(['.github', '.github-private']);
+const CENTRALE_REPOS = new Set(['.github', '.github-private']);
 const GEDEELDE_LABELS = ['accessibility', 'dependencies', 'security'];
 const INSTELLINGEN = '.claude/settings.json';
 const WERKSTROMEN = '.github/workflows';
 const REGELS = '.claude/rules';
 const GEDEELDE_REGEL = /^newdata-[\w-]+\.md$/;
+const GEDEELDE_BESTANDEN = ['scripts/newdata-test.mjs', '.claude/skills/newdata-stresstest/SKILL.md'];
+const TESTREGELS = `${REGELS}/newdata-testen.md`;
+const TESTCONFIGURATIE = 'newdata-test.json';
+const REGELCHECK = `${WERKSTROMEN}/regels.yml`;
+const TESTKOP = /^#{1,6}\s+testen\s*:?\s*#*\s*$/i;
 const HOOFDINSTRUCTIE = 'CLAUDE.md';
 const MAX_BYTES_HOOFDINSTRUCTIE = 10_000;
 const BRONMAP = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -101,7 +106,7 @@ export function controleer(naam, bestanden) {
   const werkstromen = Object.keys(bestanden).filter((pad) => pad.startsWith(`${WERKSTROMEN}/`)).sort();
   for (const pad of werkstromen) fouten.push(...controleerWerkstroom(pad, bestanden[pad]));
   const heeftRelease = werkstromen.some((pad) => bestanden[pad].includes(VERSIESTAP));
-  if (!ZONDER_RELEASE.has(naam) && !heeftRelease) {
+  if (!CENTRALE_REPOS.has(naam) && !heeftRelease) {
     fouten.push({ bestand: WERKSTROMEN, regel: 1, fout: `geen release via ${VERSIESTAP}<sha>` });
   }
   return fouten;
@@ -111,15 +116,35 @@ function zonderRegeleinden(tekst) {
   return tekst.replaceAll('\r\n', '\n');
 }
 
-export function controleerGedeeldeRegels(bestanden, bron) {
+function isGedeeldeRegel(pad) {
+  return posix.dirname(pad) === REGELS && GEDEELDE_REGEL.test(posix.basename(pad));
+}
+
+export function controleerGedeeldeBestanden(naam, bestanden, bron) {
   const fouten = [];
   for (const pad of Object.keys(bron).sort()) {
-    const ophalen = `haal hem op met: gh api repos/NewData-BV/.github/contents/${pad} -H 'Accept: application/vnd.github.raw' > ${pad}`;
-    if (bestanden[pad] === undefined) fouten.push({ bestand: pad, regel: 1, fout: `ontbreekt; ${ophalen}` });
-    else if (zonderRegeleinden(bestanden[pad]) !== zonderRegeleinden(bron[pad])) fouten.push({ bestand: pad, regel: 1, fout: `wijkt af van NewData-BV/.github; ${ophalen}` });
+    const ophalen = `haal hem op met: mkdir -p ${posix.dirname(pad)} && gh api repos/NewData-BV/.github/contents/${pad} -H 'Accept: application/vnd.github.raw' > ${pad}`;
+    if (bestanden[pad] === undefined) {
+      if (!CENTRALE_REPOS.has(naam)) fouten.push({ bestand: pad, regel: 1, fout: `ontbreekt; ${ophalen}` });
+    } else if (zonderRegeleinden(bestanden[pad]) !== zonderRegeleinden(bron[pad])) fouten.push({ bestand: pad, regel: 1, fout: `wijkt af van NewData-BV/.github; ${ophalen}` });
   }
-  for (const pad of Object.keys(bestanden).filter((pad) => pad.startsWith(`${REGELS}/`) && !(pad in bron)).sort()) {
+  for (const pad of Object.keys(bestanden).filter((pad) => isGedeeldeRegel(pad) && !(pad in bron)).sort()) {
     fouten.push({ bestand: pad, regel: 1, fout: 'staat niet meer in NewData-BV/.github; verwijder hem' });
+  }
+  return fouten;
+}
+
+export function controleerTestafspraken(naam, bestanden) {
+  const fouten = [];
+  if (!CENTRALE_REPOS.has(naam)) {
+    if (bestanden[TESTCONFIGURATIE] === undefined) fouten.push({ bestand: TESTCONFIGURATIE, regel: 1, fout: 'ontbreekt; leg de testlagen van deze repo vast' });
+    if (bestanden[REGELCHECK] === undefined) fouten.push({ bestand: REGELCHECK, regel: 1, fout: 'ontbreekt; neem hem over uit een andere repo' });
+  }
+  const instructies = Object.keys(bestanden).filter((pad) => pad === HOOFDINSTRUCTIE || (pad.startsWith(`${REGELS}/`) && pad !== TESTREGELS)).sort();
+  for (const pad of instructies) {
+    zonderRegeleinden(bestanden[pad]).split('\n').forEach((regel, plek) => {
+      if (TESTKOP.test(regel)) fouten.push({ bestand: pad, regel: plek + 1, fout: `heeft eigen testregels; die staan alleen in ${TESTREGELS}` });
+    });
   }
   return fouten;
 }
@@ -142,26 +167,30 @@ export function controleerLabels(labels) {
     .map((label) => ({ bestand: 'labels', regel: 1, fout: `label ${label} ontbreekt` }));
 }
 
-export function leesGedeeldeRegels(map) {
-  const regels = join(map, REGELS);
-  if (!existsSync(regels)) return {};
-  return Object.fromEntries(readdirSync(regels).filter((naam) => GEDEELDE_REGEL.test(naam))
-    .map((naam) => [`${REGELS}/${naam}`, readFileSync(join(regels, naam), 'utf8')]));
+function leesPaden(map, paden) {
+  return Object.fromEntries(paden.filter((pad) => existsSync(join(map, pad))).map((pad) => [pad, readFileSync(join(map, pad), 'utf8')]));
+}
+
+function leesRegels(map) {
+  if (!existsSync(join(map, REGELS))) return {};
+  const regels = readdirSync(join(map, REGELS), { recursive: true }).map((naam) => `${REGELS}/${naam.replaceAll('\\', '/')}`).filter((pad) => pad.endsWith('.md'));
+  return leesPaden(map, regels);
+}
+
+export function leesBron(map) {
+  const regels = Object.entries(leesRegels(map)).filter(([pad]) => isGedeeldeRegel(pad));
+  if (regels.length === 0) throw new Error(`geen gedeelde regels in ${join(map, REGELS)}`);
+  const bestanden = leesPaden(map, GEDEELDE_BESTANDEN);
+  const ontbreekt = GEDEELDE_BESTANDEN.find((pad) => bestanden[pad] === undefined);
+  if (ontbreekt) throw new Error(`${ontbreekt} ontbreekt in ${map}`);
+  return { ...Object.fromEntries(regels), ...bestanden };
 }
 
 export function leesMap(map) {
-  const bestanden = {};
-  const instellingen = join(map, INSTELLINGEN);
-  if (existsSync(instellingen)) bestanden[INSTELLINGEN] = readFileSync(instellingen, 'utf8');
-  const hoofdinstructie = join(map, HOOFDINSTRUCTIE);
-  if (existsSync(hoofdinstructie)) bestanden[HOOFDINSTRUCTIE] = readFileSync(hoofdinstructie, 'utf8');
-  Object.assign(bestanden, leesGedeeldeRegels(map));
+  const bestanden = { ...leesPaden(map, [INSTELLINGEN, HOOFDINSTRUCTIE, TESTCONFIGURATIE, ...GEDEELDE_BESTANDEN]), ...leesRegels(map) };
   const werkstromen = join(map, WERKSTROMEN);
   if (!existsSync(werkstromen)) return bestanden;
-  for (const naam of readdirSync(werkstromen)) {
-    if (/\.ya?ml$/.test(naam)) bestanden[`${WERKSTROMEN}/${naam}`] = readFileSync(join(werkstromen, naam), 'utf8');
-  }
-  return bestanden;
+  return { ...bestanden, ...leesPaden(map, readdirSync(werkstromen).filter((naam) => /\.ya?ml$/.test(naam)).map((naam) => `${WERKSTROMEN}/${naam}`)) };
 }
 
 function gh(args) {
@@ -176,24 +205,27 @@ function leesRuw(repo, pad) {
   return gh(['api', `repos/${repo}/contents/${pad}`, '-H', 'Accept: application/vnd.github.raw']);
 }
 
-function leesGitHubMap(repo, map, patroon) {
-  const lijst = gh(['api', `repos/${repo}/contents/${map}`, '--jq', '.[] | select(.type == "file") | .name']);
-  return Object.fromEntries((lijst ?? '').split('\n').filter((naam) => patroon.test(naam)).map((naam) => {
-    const pad = `${map}/${naam}`;
-    const tekst = leesRuw(repo, pad);
-    if (tekst === undefined) throw new Error(`${repo}: ${pad} stond in de lijst maar gaf 404`);
-    return [pad, tekst];
-  }));
+function leesVermeld(repo, pad) {
+  const tekst = leesRuw(repo, pad);
+  if (tekst === undefined) throw new Error(`${repo}: ${pad} stond in de lijst maar gaf 404`);
+  return [pad, tekst];
+}
+
+function leesGitHubWerkstromen(repo) {
+  const lijst = gh(['api', `repos/${repo}/contents/${WERKSTROMEN}`, '--jq', '.[] | select(.type == "file") | .name']) ?? '';
+  return Object.fromEntries(lijst.split('\n').filter((naam) => /\.ya?ml$/.test(naam)).map((naam) => leesVermeld(repo, `${WERKSTROMEN}/${naam}`)));
+}
+
+function leesGitHubRegels(repo, map = REGELS) {
+  const lijst = gh(['api', `repos/${repo}/contents/${map}`, '--jq', '.[] | [.type, .path] | @tsv']) ?? '';
+  const delen = lijst.split('\n').filter(Boolean).map((regel) => regel.split('\t'));
+  const regels = delen.filter(([soort, pad]) => soort === 'file' && pad.endsWith('.md')).map(([, pad]) => leesVermeld(repo, pad));
+  return Object.assign(Object.fromEntries(regels), ...delen.filter(([soort]) => soort === 'dir').map(([, pad]) => leesGitHubRegels(repo, pad)));
 }
 
 export function leesGitHub(repo) {
-  const bestanden = {};
-  const instellingen = leesRuw(repo, INSTELLINGEN);
-  if (instellingen !== undefined) bestanden[INSTELLINGEN] = instellingen;
-  const hoofdinstructie = leesRuw(repo, HOOFDINSTRUCTIE);
-  if (hoofdinstructie !== undefined) bestanden[HOOFDINSTRUCTIE] = hoofdinstructie;
-  Object.assign(bestanden, leesGitHubMap(repo, WERKSTROMEN, /\.ya?ml$/), leesGitHubMap(repo, REGELS, GEDEELDE_REGEL));
-  return bestanden;
+  const los = [INSTELLINGEN, HOOFDINSTRUCTIE, TESTCONFIGURATIE, ...GEDEELDE_BESTANDEN].map((pad) => [pad, leesRuw(repo, pad)]).filter(([, tekst]) => tekst !== undefined);
+  return { ...Object.fromEntries(los), ...leesGitHubWerkstromen(repo), ...leesGitHubRegels(repo) };
 }
 
 function leesLabels(repo) {
@@ -232,11 +264,10 @@ function doelen(argumenten) {
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   try {
     let isRood = false;
-    const bron = leesGedeeldeRegels(BRONMAP);
-    if (Object.keys(bron).length === 0) throw new Error(`geen gedeelde regels in ${join(BRONMAP, REGELS)}`);
+    const bron = leesBron(BRONMAP);
     for (const { naam, lees, labels } of doelen(process.argv.slice(2))) {
       const bestanden = lees();
-      const fouten = [...controleer(naam, bestanden), ...controleerHoofdinstructie(bestanden[HOOFDINSTRUCTIE]), ...controleerGedeeldeRegels(bestanden, bron), ...(labels ? controleerLabels(labels()) : [])];
+      const fouten = [...controleer(naam, bestanden), ...controleerHoofdinstructie(bestanden[HOOFDINSTRUCTIE]), ...controleerGedeeldeBestanden(naam, bestanden, bron), ...controleerTestafspraken(naam, bestanden), ...(labels ? controleerLabels(labels()) : [])];
       if (fouten.length) isRood = true;
       console.log(formatteer(naam, fouten));
     }
