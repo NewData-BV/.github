@@ -131,7 +131,7 @@ test('een mislukte stap wordt gemeld en de andere stappen gaan door', () => metP
 
 test('Docker start alleen als hij er is en niet draait, en meldt een daemon die niet opkomt', () => metProject({}, ({ map, draai, namaak }) => {
   const gestart = join(map, 'gestart');
-  namaak('dockerd', `echo dockerd >> "$AANROEPEN"\n[ -z "\${BLIJFT_UIT:-}" ] || { echo "poort bezet"; exit 1; }\necho > "${gestart}"`);
+  namaak('dockerd', `echo dockerd >> "$AANROEPEN"\n[ -z "\${BLIJFT_UIT:-}" ] || { echo "poort bezet"; exit 1; }\necho > "${gestart}"\nexec sleep 3`);
   assert.deepEqual(draai().docker, []);
   namaak('docker', `[ -n "\${DRAAIT:-}" ] || [ -f "${gestart}" ]`);
   assert.deepEqual(draai({ DRAAIT: '1' }).docker, []);
