@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { controleer, controleerLabels } from './repo-controle.mjs';
+import { controleer, controleerGedeeldeRegels, controleerHoofdinstructie, controleerLabels } from './repo-controle.mjs';
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HIER, 'repo-controle.mjs');
@@ -13,8 +13,21 @@ const FIXTURES = join(HIER, 'fixtures', 'repo-controle');
 const INSTELLINGEN = '{"attribution": {"commit": "", "pr": "", "sessionUrl": false}}';
 const RELEASE = 'on:\n  push:\n    branches: [main]\njobs:\n  versie:\n    uses: NewData-BV/.github/.github/workflows/versie.yml@0123456789abcdef0123456789abcdef01234567 # main\n';
 
+function metInstructies(geval, doe) {
+  const map = mkdtempSync(join(tmpdir(), 'repo-controle-'));
+  const repo = join(map, geval);
+  try {
+    cpSync(join(FIXTURES, geval), repo, { recursive: true });
+    cpSync(join(HIER, '..', '.claude', 'rules'), join(repo, '.claude', 'rules'), { recursive: true });
+    writeFileSync(join(repo, 'CLAUDE.md'), '# Voorbeeld\n');
+    return doe(repo);
+  } finally {
+    rmSync(map, { recursive: true, force: true });
+  }
+}
+
 function controleerMap(geval, ...extra) {
-  const uitkomst = spawnSync(process.execPath, [SCRIPT, '--map', join(FIXTURES, geval), ...extra], { encoding: 'utf8' });
+  const uitkomst = metInstructies(geval, (repo) => spawnSync(process.execPath, [SCRIPT, '--map', repo, ...extra], { encoding: 'utf8' }));
   return { code: uitkomst.status, uit: uitkomst.stdout.trim() };
 }
 
@@ -74,7 +87,7 @@ test('het script draait ook als het via een symlinkpad wordt aangeroepen', () =>
   const map = mkdtempSync(join(tmpdir(), 'symlink-'));
   const link = join(map, 'scripts');
   symlinkSync(HIER, link);
-  const uitkomst = spawnSync(process.execPath, [join(link, 'repo-controle.mjs'), '--map', join(FIXTURES, 'goed')], { encoding: 'utf8' });
+  const uitkomst = metInstructies('goed', (repo) => spawnSync(process.execPath, [join(link, 'repo-controle.mjs'), '--map', repo], { encoding: 'utf8' }));
   rmSync(map, { recursive: true, force: true });
   assert.deepEqual({ code: uitkomst.status, uit: uitkomst.stdout.trim() }, { code: 0, uit: 'goed: ok' });
 });
@@ -118,4 +131,28 @@ test('een repo zonder een gedeeld label is een fout per ontbrekend label', () =>
 
 test('een repo met alle gedeelde labels en eigen labels is goed', () => {
   assert.deepEqual(controleerLabels(['accessibility', 'backend', 'dependencies', 'security']), []);
+});
+
+test('een gedeelde regel die ontbreekt of afwijkt, meldt het commando dat hem ophaalt', () => {
+  const bron = { '.claude/rules/newdata-a.md': 'a\n', '.claude/rules/newdata-b.md': 'b\n' };
+  const fouten = controleerGedeeldeRegels({ '.claude/rules/newdata-b.md': 'anders\n' }, bron);
+  assert.deepEqual(fouten.map(({ bestand, fout }) => [bestand, fout.split(';')[0]]), [['.claude/rules/newdata-a.md', 'ontbreekt'], ['.claude/rules/newdata-b.md', 'wijkt af van NewData-BV/.github']]);
+  assert.match(fouten[0].fout, /gh api repos\/NewData-BV\/\.github\/contents\/\.claude\/rules\/newdata-a\.md .* > \.claude\/rules\/newdata-a\.md$/);
+});
+
+test('een gelijke gedeelde regel is goed, ook met regeleinden van Windows', () => {
+  const pad = '.claude/rules/newdata-a.md';
+  assert.deepEqual(controleerGedeeldeRegels({ [pad]: 'a\r\nb\r\n' }, { [pad]: 'a\nb\n' }), []);
+});
+
+test('een gedeelde regel die uit de bron weg is, moet ook uit de repo weg', () => {
+  const fouten = controleerGedeeldeRegels({ '.claude/rules/newdata-oud.md': 'x' }, {});
+  assert.deepEqual(fouten.map(({ bestand }) => bestand), ['.claude/rules/newdata-oud.md']);
+});
+
+test('een CLAUDE.md die ontbreekt, te groot is of een bestand meelaadt, is een fout', () => {
+  assert.deepEqual(controleerHoofdinstructie('# Kort\n\nMail naar user@example.com.\n'), []);
+  assert.equal(controleerHoofdinstructie(undefined)[0].fout, 'ontbreekt');
+  assert.match(controleerHoofdinstructie('x'.repeat(10_001))[0].fout, /^is 10001 bytes, hoogstens 10000;/);
+  assert.deepEqual(controleerHoofdinstructie('# Kop\n\n@context.md\n').map(({ regel, fout }) => [regel, fout.split(' in elke')[0]]), [[3, 'laadt context.md']]);
 });
