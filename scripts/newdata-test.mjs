@@ -13,6 +13,7 @@ const MAX_FOUTREGELS = 38;
 const REGELS_NA_FOUT = 8;
 const MAX_WACHT_SECONDEN = 0.05;
 const GEBRUIK = 'gebruik: newdata-test.mjs [geraakt | plan | alles | controle] [--basis <ref>] [--laag <naam,naam>]';
+const GEDEELDE_KOPIEEN = ['scripts/newdata-test.mjs', '.claude/skills/newdata-stresstest/SKILL.md', '.claude/rules/newdata-*.md'];
 const OPDRACHTEN = ['geraakt', 'plan', 'alles', 'controle'];
 const SOORTEN = {
   dotnet: { verplicht: ['bestanden', 'project'], mag: ['altijd', 'bouwvlaggen', 'configuratie', 'draaiAlles'] },
@@ -450,7 +451,9 @@ export function kies(repo, configuratie, { afsplitsing, gewijzigd: alle }) {
     if (keuze.melding) meldingen.push(keuze.melding);
     return { laag, ...keuze };
   }).filter((keuze) => keuze.heel || keuze.gekozen.length);
-  const ongedekt = gewijzigd.filter((pad) => CODE.test(pad) && !gedekt.has(pad));
+  const heleLagen = keuzes.filter((keuze) => keuze.heel).map((keuze) => keuze.laag);
+  const draaitAl = (pad) => gedekt.has(pad) || heleLagen.some((laag) => past(pad, laag.bestanden) || past(pad, laag.als));
+  const ongedekt = gewijzigd.filter((pad) => CODE.test(pad) && !past(pad, GEDEELDE_KOPIEEN) && !draaitAl(pad));
   if (ongedekt.length) meldingen.push(`geen gerichte test gevonden voor ${opsomming(ongedekt)}`);
   return { gewijzigd, keuzes, meldingen };
 }

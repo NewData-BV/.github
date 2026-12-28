@@ -247,6 +247,18 @@ test('commando zonder treffer draait niet, een centraal of verwijderd bestand we
   assert.match(planNa(COMMANDO, ({ verwijder }) => verwijder('server/app.py')), /^python: 1 gewijzigde bestanden/);
 });
 
+test('een bestand onder een laag die al volledig draait, geeft geen melding', () => {
+  const uit = planNa(NODE, ({ wijzig }) => wijzig({ 'package.json': '{ }\n', 'web/src/nieuw.test.mjs': '\n' }));
+  assert.match(uit, /^web: hele laag, want package\.json is centraal/);
+  const los = planNa(NODE, ({ wijzig }) => wijzig({ 'package.json': '{ }\n', 'web/src/los.mjs': 'export const los = 2;\n' }));
+  assert.match(los, /^LET OP: geen gerichte test gevonden voor web\/src\/los\.mjs\nweb: hele laag/);
+});
+
+test('een gedeelde kopie geeft geen melding', () => {
+  const uit = planNa(NODE, ({ wijzig }) => wijzig({ 'scripts/newdata-test.mjs': 'export {};\n', '.claude/skills/newdata-stresstest/SKILL.md': 'x\n', '.claude/rules/newdata-testen.md': 'x\n' }));
+  assert.doesNotMatch(uit, /LET OP/);
+});
+
 test('een genegeerd bestand kiest niets', () => {
   assert.equal(planNa(NODE, ({ wijzig }) => wijzig({ 'web/src/uitleg.md': 'x\n' })), 'geen tests nodig: niets gewijzigd buiten negeer');
 });
