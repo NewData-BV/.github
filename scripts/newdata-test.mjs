@@ -23,7 +23,7 @@ const SOORTEN = {
   commando: { verplicht: ['als', 'draai'], mag: ['bestanden'] },
 };
 const LIJSTEN = new Set(['bestanden', 'altijd', 'bouwvlaggen', 'als']);
-const BEKENDE_SOORTEN = ['alleen', 'overgeslagen', 'vasteWachttijd', 'tijdmeting'];
+const BEKENDE_SOORTEN = ['alleen', 'overgeslagen', 'vasteWachttijd', 'tijdmeting', 'broncode'];
 
 const JS_BESTAND = /\.[cm]?[jt]sx?$/;
 const JS_TEST = /\.(?:test\.(?:mjs|js|ts|tsx)|spec\.(?:ts|tsx|js))$/;
@@ -93,10 +93,10 @@ function toetsLaag(laag) {
   const waar = `laag ${laag?.naam ?? '?'}`;
   const soort = Object.hasOwn(SOORTEN, laag?.soort ?? '') ? SOORTEN[laag.soort] : undefined;
   if (!soort) throw new Instelfout(`${waar} heeft geen geldige soort; kies ${Object.keys(SOORTEN).join(', ')}`);
-  toetsVelden(waar, laag, ['naam', 'soort', ...soort.verplicht], ['inAlles', ...soort.mag]);
+  toetsVelden(waar, laag, ['naam', 'soort', ...soort.verplicht], ['inAlles', 'statisch', ...soort.mag]);
   for (const [veld, waarde] of Object.entries(laag)) {
-    if (veld === 'inAlles') {
-      if (typeof waarde !== 'boolean') throw new Instelfout(`${waar}: inAlles moet true of false zijn`);
+    if (veld === 'inAlles' || veld === 'statisch') {
+      if (typeof waarde !== 'boolean') throw new Instelfout(`${waar}: ${veld} moet true of false zijn`);
     } else if (veld === 'schermen') {
       if (!isTabel(waarde) || !Object.values(waarde).every(isLijst)) throw new Instelfout(`${waar}: schermen moet per glob een lijst met specs hebben`);
     } else if (LIJSTEN.has(veld)) {
@@ -823,9 +823,160 @@ function taalVan(pad) {
   return pad.endsWith('.py') ? 'py' : undefined;
 }
 
+const BRONCODE = /(?:\.(?:cs|tsx?|mjs|jsx?|py|css|html|sh|ya?ml|sql)|(?:^|[\\/])(?:Dockerfile|Caddyfile))$/;
+const BOUWMAP = /(?:^|[\\/])(?:dist|build|out|bin)(?:[\\/]|$)/i;
+const TIJDELIJKE_MAP = /mkdtemp|tmpdir|GetTempPath|GetTempFileName|CreateTempSubdirectory|tempfile|TemporaryDirectory|tmp_path/;
+const WORTELNAAM = /root|wortel|repo|base|basis|cwd|solution/i;
+const PADFUNCTIE = /^(?:(?:path|posix|os\.path|Path)\.)?(?:join|resolve|normalize|dirname|abspath|Combine|Join|GetFullPath|GetDirectoryName)$|^(?:url\.)?(?:URL|fileURLToPath|pathToFileURL)$|^(?:pathlib\.)?Path$/;
+const SLEUTELWOORD = /^(?:new|await|return|string|const)$/;
+const UITDRUKKING = /\s*(?:(?:[$@rfbu]{0,2})(?<tekst>"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`)|(?<lid>\??\.\s*[\p{L}_$][\p{L}\p{N}_$]*)|(?<naam>[\p{L}_$][\p{L}\p{N}_$]*(?:\??\.[\p{L}_$][\p{L}\p{N}_$]*)*)|(?<teken>=>|[\s\S]))/uy;
+const LEESACTIE = {
+  js: /(?<![\w$])readFile(?:Sync)?\s*\(/g,
+  cs: /\bFile\.Read(?:AllText|AllLines|Lines)(?:Async)?\s*\(/g,
+  py: /(?<![\w.])open\s*\(|\.read_text\s*\(/g,
+};
+const SCHRIJFACTIE = {
+  js: /(?<![\w$])(?:(?<kopie>copyFile|cp|rename)|(?:write|append)File)(?:Sync)?\s*\(/g,
+  cs: /\bFile\.(?:(?<kopie>Copy|Move)|(?:Write|Append)All\w+|Create\w*|OpenWrite)\s*\(/g,
+  py: /(?<![\w.])open\s*\(|\.write_text\s*\(|\bshutil\.(?<kopie>copy\w*|move)\s*\(/g,
+};
+
+const UITVOERING = /(?<![\w$])(?:runIn\w*Context|Script|Function|eval|(?<!\.)exec|evaluate|setContent|add(?:Script|Style)Tag|addInitScript|writeFile(?:Sync)?|WriteAllText(?:Async)?|write_text)\s*\(/g;
+
+function leesUitdrukking(tekst, vanaf) {
+  const delen = [];
+  let plek = vanaf;
+  let isBekend = true;
+  for (;;) {
+    UITDRUKKING.lastIndex = plek;
+    const treffer = UITDRUKKING.exec(tekst);
+    if (!treffer) return { delen, plek, isBekend };
+    const { tekst: letterlijk, lid, naam, teken } = treffer.groups;
+    if (/^\s*\n/.test(treffer[0]) && delen.length && !lid && !/[+/]/.test(teken ?? '')) return { delen, plek, isBekend };
+    if (/[;,)\]}]/.test(teken ?? '')) return { delen, plek, isBekend };
+    plek = UITDRUKKING.lastIndex;
+    if (letterlijk) delen.push({ tekst: letterlijk.slice(1, -1) });
+    else if (teken === '=>' || teken === '{' || teken === '?') return { delen, plek, isBekend: false };
+    else if (teken === '(' || teken === '[' || naam || lid) {
+      const isAanroep = teken === '(' || teken === '[' || /^\s*\(/.test(tekst.slice(plek));
+      if (!isAanroep) {
+        if (naam && !SLEUTELWOORD.test(naam) && naam !== 'import.meta.url') delen.push({ naam });
+        continue;
+      }
+      if (naam || lid) plek = tekst.indexOf('(', plek) + 1;
+      const argumenten = leesUitdrukkingen(tekst, plek);
+      plek = argumenten.plek;
+      if (!argumenten.isBekend) isBekend = false;
+      const isUrl = /URL$/.test(naam ?? '');
+      if (!naam && !lid || SLEUTELWOORD.test(naam ?? '') || PADFUNCTIE.test(naam ?? '')) delen.push(...(isUrl ? argumenten.lijst.slice(0, 1) : argumenten.lijst).flat());
+      else if (argumenten.lijst.flat().length) isBekend = false;
+      else if (naam) delen.push({ aanroep: naam });
+    }
+  }
+}
+
+function leesUitdrukkingen(tekst, vanaf) {
+  const lijst = [];
+  let plek = vanaf;
+  let isBekend = true;
+  for (;;) {
+    const deel = leesUitdrukking(tekst, plek);
+    lijst.push(deel.delen);
+    if (!deel.isBekend) isBekend = false;
+    UITDRUKKING.lastIndex = deel.plek;
+    const teken = UITDRUKKING.exec(tekst)?.groups.teken;
+    if (teken === ',') plek = UITDRUKKING.lastIndex;
+    else return { lijst, isBekend: isBekend && /[)\]]/.test(teken ?? ''), plek: teken ? UITDRUKKING.lastIndex : tekst.length };
+  }
+}
+
+function heelWoord(naam) {
+  return `(?<![\\p{L}\\p{N}_$.])${naam.replaceAll('$', '\\$')}(?![\\p{L}\\p{N}_$])`;
+}
+
+function isParameter(code, naam) {
+  const woord = heelWoord(naam);
+  return new RegExp(`${woord}\\s*=>|\\([^()=]*${woord}[^()]*\\)\\s*(?::\\s*[^={]+)?(?:=>|\\{)|\\b(?:const|let|var|foreach\\s*\\(\\s*[\\w<>\\[\\]]+|for)\\s+${woord}\\s+(?:of|in)\\b|\\bstring\\s+${woord}\\s*[,)]|\\b(?:def|lambda)\\b[^\\n:]*${woord}|\\bfunction\\b[^(\\n]*\\([^)]*${woord}`, 'u').test(code);
+}
+
+function zoekWaarde(code, naam, gebruik) {
+  const gevonden = [...code.matchAll(new RegExp(`${heelWoord(naam)}\\s*=(?!=)>?`, 'gu'))];
+  if (gevonden.length === 1) return gevonden[0].index + gevonden[0][0].length;
+  const inspringing = (plek) => code.slice(code.lastIndexOf('\n', plek - 1) + 1).search(/\S/);
+  const zichtbaar = gevonden.filter(({ index }) => index < gebruik && !code.slice(index, gebruik).split('\n').slice(1, -1).some((regel) => regel.trim() && regel.search(/\S/) < inspringing(index)));
+  const laatste = zichtbaar.at(-1);
+  return laatste ? laatste.index + laatste[0].length : undefined;
+}
+
+function zoekPad(tekst, code, delen, gebruik, diepte = 0) {
+  const pad = { teksten: [], isZeker: true, laatste: undefined };
+  for (const deel of delen) {
+    pad.laatste = deel.tekst;
+    if (deel.tekst !== undefined) {
+      pad.teksten.push(deel.tekst);
+      continue;
+    }
+    const [naam, ...leden] = (deel.naam ?? deel.aanroep).split(/\??\./);
+    if (deel.aanroep) {
+      const eigen = code.search(new RegExp(`${heelWoord(naam)}\\s*(?:=\\s*)?(?:async\\s*)?\\([^)]*\\)\\s*(?::\\s*\\w+\\s*)?(?:=>|\\{)`, 'u'));
+      if (!WORTELNAAM.test(deel.aanroep) || (eigen >= 0 && TIJDELIJKE_MAP.test(code.slice(eigen, eigen + 600)))) pad.isZeker = false;
+      continue;
+    }
+    if (TIJDELIJKE_MAP.test(naam) || /^(?:self|this)$/.test(naam) || isParameter(code, naam)) return { ...pad, isZeker: false };
+    if (BOUWMAP.test(naam)) pad.teksten.push(naam);
+    const waarde = diepte < 5 ? zoekWaarde(code, naam, gebruik) : undefined;
+    if (waarde === undefined) continue;
+    const uitdrukking = leesUitdrukking(tekst, waarde);
+    if (!uitdrukking.isBekend || TIJDELIJKE_MAP.test(tekst.slice(waarde, uitdrukking.plek))) return { ...pad, isZeker: false };
+    const dieper = zoekPad(tekst, code, uitdrukking.delen, waarde, diepte + 1);
+    pad.teksten.push(...dieper.teksten);
+    if (!dieper.isZeker) pad.isZeker = false;
+    if (!leden.length) pad.laatste = dieper.laatste;
+  }
+  return pad;
+}
+
+function leesOntvanger(tekst, code, punt) {
+  let begin = punt;
+  let haakjes = 0;
+  while (begin > 0 && (haakjes > 0 || /[\w.)]/.test(code[begin - 1]))) {
+    begin--;
+    if (code[begin] === ')') haakjes++;
+    if (code[begin] === '(') haakjes--;
+    if (code[begin] === '(' && haakjes < 0) return [];
+  }
+  return leesUitdrukking(tekst.slice(0, punt), begin).delen;
+}
+
+function zoekBestandsacties(tekst, code, patroon) {
+  return [...code.matchAll(patroon)].map((treffer) => {
+    const isOntvanger = treffer[0].startsWith('.');
+    const { lijst, isBekend } = leesUitdrukkingen(tekst, treffer.index + treffer[0].length);
+    const delen = isOntvanger ? leesOntvanger(tekst, code, treffer.index) : lijst[treffer.groups?.kopie ? 1 : 0] ?? [];
+    const isSchrijfstand = !isOntvanger && lijst.slice(1).flat().some((deel) => /^[wax]b?\+?$|^r\+/.test(deel.tekst ?? ''));
+    return { index: treffer.index, delen, isBekend, isSchrijfstand, naam: treffer[0] };
+  });
+}
+
+function wordtUitgevoerd(code, index) {
+  const [, naam] = code.slice(code.lastIndexOf('\n', index - 1) + 1, index).match(/([\p{L}_$][\p{L}\p{N}_$]*)\s*=\s*(?:await\s+)?(?:[\w$]+\.)*$/u) ?? [];
+  if (!naam) return false;
+  return [...code.matchAll(UITVOERING)].some((treffer) => treffer.index > index && new RegExp(heelWoord(naam), 'u').test(leesArgumenten(code, treffer.index + treffer[0].length - 1)));
+}
+
+function zoekGelezenBroncode(taal, tekst, code) {
+  const isGewoneOpen = (actie) => actie.naam.startsWith('open') && !actie.isSchrijfstand;
+  const geschreven = new Set(zoekBestandsacties(tekst, code, SCHRIJFACTIE[taal]).filter((actie) => !isGewoneOpen(actie)).flatMap((actie) => actie.delen.map((deel) => deel.naam).filter(Boolean)));
+  return zoekBestandsacties(tekst, code, LEESACTIE[taal]).filter((actie) => {
+    if (!actie.isBekend || actie.isSchrijfstand || actie.delen.some((deel) => geschreven.has(deel.naam)) || wordtUitgevoerd(code, actie.index)) return false;
+    const pad = zoekPad(tekst, code, actie.delen, actie.index);
+    return pad.isZeker && BRONCODE.test(pad.laatste ?? '') && !pad.teksten.some((deel) => BOUWMAP.test(deel));
+  }).map(({ index }) => regelnummer(tekst, index));
+}
+
 export function zoekOvertredingen(pad, tekst) {
   const taal = taalVan(pad);
-  const gevonden = { alleen: [], overgeslagen: [], vasteWachttijd: [], tijdmeting: [] };
+  const gevonden = Object.fromEntries(BEKENDE_SOORTEN.map((soort) => [soort, []]));
   if (!taal) return gevonden;
   const code = ALLEEN_CODE[taal](tekst);
   for (const [soort, lijst] of Object.entries(VERBODEN[taal])) {
@@ -845,6 +996,7 @@ export function zoekOvertredingen(pad, tekst) {
   }
   gevonden.vasteWachttijd.push(...zoekTimerwachten(taal, code, timernamen(tekst)));
   gevonden.tijdmeting = zoekTijdmetingen(code);
+  gevonden.broncode = zoekGelezenBroncode(taal, tekst, code);
   for (const soort of BEKENDE_SOORTEN) gevonden[soort] = [...gevonden[soort]].sort((links, rechts) => links - rechts);
   return gevonden;
 }
@@ -854,6 +1006,7 @@ const UITLEG = {
   overgeslagen: 'overgeslagen zonder open issue; zet #<nummer> in de reden',
   vasteWachttijd: 'vaste wachttijd; wacht op een gebeurtenis',
   tijdmeting: 'toetst een verstreken tijd; toets de oorzaak, zoals het aantal verzoeken',
+  broncode: 'leest broncode als tekst; voer de code uit en toets wat hij doet',
 };
 
 function vasteMap(glob) {
@@ -894,8 +1047,10 @@ export function controleer(repo, configuratie, tekst) {
   const inLaag = new Set(kandidaten.filter((pad) => configuratie.lagen.some((laag) => past(pad, laag.bestanden))));
   for (const pad of tests) if (!inLaag.has(pad)) fouten.push({ bestand: pad, regel: 1, fout: `testbestand valt onder geen enkele laag in ${CONFIGURATIE}` });
   const bekeken = [...new Set([...tests, ...inLaag])].sort();
+  const isStatisch = (pad) => configuratie.lagen.some((laag) => laag.statisch && past(pad, laag.bestanden));
   for (const pad of bekeken) {
     const overtredingen = zoekOvertredingen(pad, repo.lees(pad));
+    if (!tests.has(pad) || isStatisch(pad)) overtredingen.broncode = [];
     for (const soort of BEKENDE_SOORTEN) {
       const regels = overtredingen[soort];
       const bekend = configuratie.bekend[pad]?.[soort] ?? 0;

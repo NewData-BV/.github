@@ -524,6 +524,109 @@ test('een vangnet, een tijdstip als gegeven en een nepklok zijn geen tijdmeting'
   assert.deepEqual(regels('A.cs', 'var nu = DateTimeOffset.UtcNow;\nvar rij = new Rij(nu.AddDays(-3));\nrij.Op.Should().BeBefore(nu);\n'), []);
 });
 
+const gelezen = (pad, regels) => zoekOvertredingen(pad, regels.join('\n')).broncode;
+
+test('een test die broncode als tekst leest, wordt per leesfunctie gemeld', () => {
+  assert.deepEqual(gelezen('a.test.mjs', [
+    "const stijl = readFileSync('src/knop.css', 'utf8');",
+    "const bron = await readFile(new URL('../src/knop.tsx', import.meta.url), 'utf8');",
+    "const image = fs.readFileSync(join(map, 'Dockerfile'), 'utf8');",
+    "const feiten = JSON.parse(readFileSync('src/feiten.json', 'utf8'));",
+    "const lijst = readFileSync('src/lijst.txt', 'utf8');",
+  ]), [1, 2, 3]);
+  assert.deepEqual(gelezen('A.cs', [
+    'var ci = File.ReadAllText(Path.Combine(RepoRoot(), ".github", "workflows", "ci.yml")).Replace("a", "b");',
+    'var regels = File.ReadAllLines("src/Prijs.cs");',
+    'foreach (var regel in File.ReadLines("deploy/Caddyfile")) { }',
+    'var tekst = await File.ReadAllTextAsync("docs/uitleg.md");',
+  ]), [1, 2, 3]);
+  assert.deepEqual(gelezen('test_a.py', [
+    "script = Path('deploy/start.sh').read_text()",
+    "script = (ROOT / 'deploy' / 'stop.sh').read_text(encoding='utf-8')",
+    "with open(os.path.join(ROOT, 'app.py'), encoding='utf-8') as bestand:",
+    "with open('data/app.json') as bestand:",
+  ]), [1, 2, 3]);
+});
+
+test('het pad mag via constanten lopen, maar een onbekend pad geeft geen melding', () => {
+  assert.deepEqual(gelezen('a.test.mjs', [
+    'const HIER = dirname(fileURLToPath(import.meta.url));',
+    "const SCRIPT = join(HIER, 'start.sh');",
+    "const tekst = readFileSync(SCRIPT, 'utf8');",
+    "const lees = (pad) => readFileSync(join(HIER, pad), 'utf8');",
+    "for (const naam of ['a.ts']) readFileSync(naam, 'utf8');",
+    "readFileSync(kies('a.ts'), 'utf8');",
+    "readFileSync(onbekend, 'utf8');",
+  ]), [3]);
+  assert.deepEqual(gelezen('A.cs', [
+    'private const string Werkstroom = ".github/workflows/ci.yml";',
+    'string Lees() => File.ReadAllText(Werkstroom);',
+    'string Lees(string pad) => File.ReadAllText(pad);',
+  ]), [2]);
+  assert.deepEqual(gelezen('a.test.mjs', [
+    "test('a', () => {",
+    "  const pad = 'src/a.ts';",
+    '});',
+    "test('b', () => {",
+    "  const pad = 'data/a.json';",
+    "  readFileSync(pad, 'utf8');",
+    '});',
+  ]), []);
+});
+
+test('een bestand dat de test schreef, uit een tijdelijke map of uit een bouwmap mag gelezen worden', () => {
+  assert.deepEqual(gelezen('a.test.mjs', [
+    "const doel = 'werk/uit.mjs';",
+    "writeFileSync(doel, 'x');",
+    "readFileSync(doel, 'utf8');",
+    "const map = mkdtempSync(join(tmpdir(), 'toets-'));",
+    "readFileSync(join(map, 'uit.mjs'), 'utf8');",
+    "const DIST = join(HIER, 'dist');",
+    "readFileSync(join(DIST, 'index.html'), 'utf8');",
+    "readFileSync('web/build/app.js', 'utf8');",
+    "readFileSync('out/app.js', 'utf8');",
+    "readFileSync('distributie/app.js', 'utf8');",
+  ]), [10]);
+  assert.deepEqual(gelezen('A.cs', [
+    'File.WriteAllText(uitvoer, "x");',
+    'File.ReadAllText(uitvoer + ".cs");',
+    'var map = Directory.CreateTempSubdirectory();',
+    'File.ReadAllText(Path.Combine(map.FullName, "uit.sh"));',
+    'File.ReadAllText(Path.Combine("bin", "uit.sh"));',
+  ]), []);
+  assert.deepEqual(gelezen('test_a.py', [
+    "with open(doel, 'w') as bestand:",
+    "with open(doel + '.py') as bestand:",
+    "(tmp_path / 'uit.py').read_text()",
+    "with open('uit.py', 'w') as bestand:",
+  ]), []);
+});
+
+test('broncode die de test daarna uitvoert, wordt niet gemeld', () => {
+  assert.deepEqual(gelezen('a.test.mjs', [
+    'const schrijf = (pad, ander) => writeFileSync(pad, ander);',
+    "const script = readFileSync('src/site.js', 'utf8');",
+    'runInNewContext(script, { document });',
+    "const ander = readFileSync('src/ander.js', 'utf8');",
+    'assert.ok(/x/.exec(ander));',
+  ]), [4]);
+});
+
+test('controle meldt gelezen broncode, behalve in een statische laag, en laat bekend alleen dalen', () => {
+  const inhoud = "readFileSync('src/a.css', 'utf8');\n";
+  const uitslag = (statisch, bekend) => metRepo({
+    configuratie: { lagen: [{ naam: 'web', soort: 'node', bestanden: ['web/**'], statisch }], bekend },
+    bestanden: { 'web/a.test.mjs': inhoud, 'web/hulp.mjs': inhoud },
+  }, ({ run }) => run(['controle']));
+  const metAantal = (broncode) => ({ 'web/a.test.mjs': { broncode } });
+  assert.match(uitslag(false, {}).uit, /^web\/a\.test\.mjs:1 leest broncode als tekst;[^\n]*$/);
+  assert.equal(uitslag(true, {}).code, 0);
+  assert.equal(uitslag(false, metAantal(1)).code, 0);
+  assert.match(uitslag(false, metAantal(2)).uit, /verlaag broncode van 2 naar 1/);
+  assert.match(uitslag(true, metAantal(1)).uit, /verlaag broncode van 1 naar 0/);
+  assert.match(uitslag('ja', {}).fout, /statisch moet true of false zijn/);
+});
+
 test('globs volgen mappen, accolades, letterlijke haken en uitzonderingen', () => {
   assert.ok(past('a.md', ['**/*.md']) && past('a/b/c.md', ['**/*.md']) && past('web/src/a.ts', ['web/**']));
   assert.ok(!past('src/Directory.Build.props', ['Directory.*.props']));
