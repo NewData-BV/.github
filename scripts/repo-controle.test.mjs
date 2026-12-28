@@ -203,3 +203,12 @@ test('een eigen kop Testen is een fout op elke kopdiepte, behalve in newdata-tes
   const kop = { 'CLAUDE.md': '## Testen van vacatures\n', '.claude/rules/newdata-testen.md': '## Testen\n' };
   assert.deepEqual(controleerTestafspraken('.github', kop), []);
 });
+
+test('het cloudscript wordt alleen vergeleken als een repo het heeft', () => {
+  const pad = 'scripts/cloud-voorbereiden.sh';
+  assert.deepEqual(controleerMap('goed'), { code: 0, uit: 'goed: ok' });
+  const { code, uit } = controleerAangepast('goed', (repo) => writeFileSync(join(repo, pad), 'anders\n'));
+  assert.equal(code, 1);
+  assert.match(uit, /^goed: scripts\/cloud-voorbereiden\.sh:1 wijkt af van NewData-BV\/\.github/);
+  assert.deepEqual(controleerAangepast('goed', (repo) => cpSync(join(HIER, 'cloud-voorbereiden.sh'), join(repo, pad))), { code: 0, uit: 'goed: ok' });
+});

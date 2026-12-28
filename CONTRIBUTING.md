@@ -90,5 +90,6 @@ Voeg alleen samen wat hetzelfde betekent, en verander daarbij de waarde niet. Ee
 ## Regels voor Claude Code
 - De regels die in elke repo gelden, staan in `.claude/rules/newdata-*.md` in deze repo. Elke repo heeft er een exacte kopie van, zodat Claude Code ze vanzelf laadt.
 - `scripts/newdata-test.mjs` en `.claude/skills/newdata-stresstest/SKILL.md` zijn net zo gedeeld: de bron staat hier, elke repo heeft een exacte kopie.
+- `scripts/cloud-voorbereiden.sh` is ook gedeeld: elke .NET-repo heeft een exacte kopie, andere repos niet.
 - Wijzig een gedeeld bestand alleen hier. De check `regels` op een PR in een andere repo meldt daarna wat afwijkt, met het commando dat de nieuwe versie ophaalt.
 - Een nieuwe repo krijgt die bestanden en `.github/workflows/regels.yml` uit een andere repo, en een eigen `newdata-test.json`.
