@@ -1,10 +1,27 @@
 # Zo werken we bij NewData
 
+## In het kort
+Voor wie geen code schrijft is dit genoeg:
+
+| Woord | Wat het is |
+| --- | --- |
+| Repo | De map met alles van één product, zoals de website. |
+| Issue | Een kaartje met één klus, wens of fout. |
+| Branch | Een kopie waarin iemand een wijziging maakt, zonder dat de echte versie verandert. |
+| Commit | Eén opgeslagen stap in zo'n kopie. |
+| Pull request (PR) | Het voorstel om die wijziging over te nemen. |
+| Worktree | Een aparte werkmap, zodat twee klussen elkaar niet raken. |
+
+Wil je iets melden? Kies in de repo voor Issues, dan New issue, en vul het formulier in. Lees van een issue alleen de titel, `Uitkomst` en `Probleem`; de rest is voor wie het bouwt.
+
 Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.md` alleen regels die alleen voor die repo gelden. Wil je iets aan deze afspraken veranderen, open dan een PR op deze repo.
 
 ## Issues
 - Maak een issue met een formulier: Fout melden, Taak of Wens. Via `gh` zet je zelf het type (`Bug`, `Task` of `Feature`) en het project `NewData-BV/2`, net als het formulier.
-- De titel zegt in gewone woorden wat er mis is of wat er moet komen.
+- Zoek eerst of er al een issue over bestaat, ook bij de gesloten. Zo ja, vul dat aan.
+- Een issue gaat over één klus. Is het te groot voor één PR, maak dan een hoofdissue met sub-issues. Het hoofdissue herhaalt de punten van de sub-issues niet.
+- De titel zegt in hoogstens 72 tekens wat de gebruiker merkt.
+- Titel, `Uitkomst` en `Probleem` begrijpt iemand zonder kennis van IT: korte zinnen, geen bestandsnaam, code of afkorting. Leg een vakwoord of eigen naam bij het eerste gebruik uit, zoals "S-tello (het takenbord)". Technische feiten staan alleen onder `Wat de code nu doet` en `Klaar als`.
 - De tekst heeft deze koppen, in deze volgorde: `## Uitkomst` (één zin, wat de gebruiker merkt), `## Probleem`, `## Na te doen` (alleen bij een fout: genummerde stappen met `**Verwacht:**` en `**Werkelijk:**`), `## Wat de code nu doet` (feiten met `bestand:regel`), `## Klaar als` (punten die je kunt testen, met `- [ ]`), en alleen met inhoud `## Buiten scope` en `## Verwijzingen`.
 - Vul bij een issue drie velden in: Priority, Estimate (uren) en milestone (het onderdeel van het product). Ze staan in hun veld op GitHub, niet in de tekst.
 - Iteration vul je pas in als je het werk in een sprint plant. Size, Start date en Target date vul je niet in.
@@ -15,7 +32,8 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 - Een branch heet `<type>/<issuenummer>-<korte-naam>` in kleine letters, zoals `feat/458-stello-overzicht`.
 
 ## Worktrees
-- Een worktree staat in `.claude/worktrees/<branch>`, zoals `claude --worktree` hem maakt. Die map staat in `.gitignore`.
+- Een worktree staat in `.claude/worktrees/<naam>`. Die map staat in `.gitignore`.
+- `claude --worktree <naam>` noemt de branch `worktree-<naam>`. Hernoem hem voor je pusht: `git branch -m <type>/<issuenummer>-<korte-naam>`.
 - Na de merge haal je de worktree en de branch weg: `git worktree remove`, `git branch -D` en `git fetch --prune`.
 
 ## Commits en PR-titels

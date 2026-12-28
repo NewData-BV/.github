@@ -7,14 +7,14 @@ body:
     id: uitkomst
     attributes:
       label: Uitkomst
-      description: Eén zin, wat de gebruiker merkt.
+      description: Eén zin in gewone taal, wat de gebruiker merkt. Geen bestandsnaam of code.
     validations:
       required: true
   - type: textarea
     id: probleem
     attributes:
       label: Probleem
-      description: Wat er gemeld is en wat misgaat of ontbreekt.
+      description: Wat er misgaat of ontbreekt, zo dat iemand zonder kennis van IT het begrijpt. Leg een vakwoord uit.
     validations:
       required: true
   - type: textarea
@@ -34,7 +34,7 @@ body:
     id: wat-de-code-nu-doet
     attributes:
       label: Wat de code nu doet
-      description: Feiten met bestand en regelnummer, bijvoorbeeld `src/Pad/Bestand.cs:42`.
+      description: Voor wie het bouwt. Feiten met bestand en regelnummer, bijvoorbeeld `src/Pad/Bestand.cs:42`. Weet je dit niet, laat het dan leeg.
   - type: textarea
     id: klaar-als
     attributes:
