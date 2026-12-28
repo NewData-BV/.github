@@ -90,7 +90,7 @@ function controleerWerkstroom(pad, tekst) {
   });
   const triggers = leesTriggers(tekst);
   const pullRequest = triggers.find((trigger) => trigger.naam === 'pull_request' || trigger.naam === 'pull_request_target');
-  if (pullRequest) {
+  if (pullRequest && pad !== REGELCHECK) {
     for (const job of leesJobs(tekst).filter((job) => !job.blok.includes(CONCEPTFILTER) && !ALLEEN_NACHTRUN.test(job.blok))) {
       fouten.push({ bestand: pad, regel: job.regel, fout: `CI draait ook op een concept-PR in job ${job.naam}; zet if: ${CONCEPTFILTER}` });
     }

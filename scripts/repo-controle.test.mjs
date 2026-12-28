@@ -209,3 +209,9 @@ test('een regels.yml waarvan de job de voorwaarde mist, is een fout op de regel 
   assert.equal(code, 1);
   assert.equal(uit, "goed: .github/workflows/regels.yml:7 job regels van de regelcheck mist zijn voorwaarde; zet if: vars.CI_OVERSLAAN != 'true' && github.event.pull_request.draft == false");
 });
+
+test('een job in regels.yml zonder if krijgt alleen het advies met de volledige voorwaarde', () => {
+  const regelcheck = 'on:\n  pull_request:\njobs:\n  regels:\n    runs-on: ubuntu-latest\n';
+  const fouten = controleer('voorbeeld', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE, '.github/workflows/regels.yml': regelcheck });
+  assert.deepEqual(fouten.map(({ regel, fout }) => [regel, fout]), [[4, "job regels van de regelcheck mist zijn voorwaarde; zet if: vars.CI_OVERSLAAN != 'true' && github.event.pull_request.draft == false"]]);
+});
