@@ -21,6 +21,7 @@ De bron van dit bestand is `NewData-BV/.github`. Wijzig hem daar met een PR, nie
 ## Hoe
 
 - Test wat een gebruiker of aanroeper merkt. Haal de verwachte uitkomst uit de eis, niet uit de code.
+- Voer de code uit die je test. Broncode, een workflow of een script als tekst lezen bewijst geen gedrag: render het onderdeel, roep de API aan of draai het script met goede en foute invoer. Een regel over de hele codebase (nergens X) mag wel statisch, in een laag met "statisch": true en met een fout voorbeeld dat hij afkeurt.
 - Elke test maakt zijn eigen gegevens en slaagt los en in elke volgorde.
 - Wacht op een gebeurtenis, nooit een vaste tijd.
 - Geen test op tijd of snelheid: geen grens in seconden of milliseconden en geen vergelijking van duur. De drukte op het apparaat bepaalt dan de uitslag. Toets de oorzaak, zoals het aantal query's of verzoeken; een ruime time-out als vangnet mag.
