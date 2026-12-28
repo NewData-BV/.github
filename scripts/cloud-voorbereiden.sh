@@ -94,12 +94,15 @@ while IFS= read -r slot; do
 done < <(zoek -name package-lock.json -print)
 
 start_docker() {
-  service docker start || return 1
-  local poging
-  for poging in 1 2 3 4 5; do
+  local daemonlog="${TMPDIR:-/tmp}/dockerd.log" poging
+  nohup dockerd >"$daemonlog" 2>&1 </dev/null &
+  local daemon=$!
+  for poging in {1..25}; do
     docker info >/dev/null 2>&1 && return 0
+    kill -0 "$daemon" 2>/dev/null || break
     sleep 1
   done
+  tail -n 4 "$daemonlog"
   echo "de daemon komt niet op"
   return 1
 }
