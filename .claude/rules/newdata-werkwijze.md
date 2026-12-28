@@ -3,6 +3,8 @@
 De bron van dit bestand is `NewData-BV/.github`. Wijzig hem daar met een PR, niet hier.
 
 - Lees voor je een branch, worktree, commit, PR of issue maakt de afspraken met `curl -fsSL https://raw.githubusercontent.com/NewData-BV/.github/HEAD/CONTRIBUTING.md` en volg ze.
+- Een waarde staat op één plek; elders lees je hem of leid je hem af. Welke plek staat onder "Eén plek per waarde" in die afspraken.
+- Zoek voor je iets verwijdert, samenvoegt of hernoemt met `rg -i` op naam en onderwerp in de besluiten en specs van de repo. Noemen die het of twijfel je, dan blijft het staan.
 
 ## Code
 

@@ -57,6 +57,32 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 - `.claude/settings.json` zet de attributie uit: `"attribution": {"commit": "", "pr": "", "sessionUrl": false}`.
 - Controle voor alle repos: `node scripts/repo-controle.mjs --org NewData-BV` in deze repo; per repo staat er `ok` of de fout met bestand en regel.
 
+## Eén plek per waarde
+| Soort waarde | Enige plek |
+| --- | --- |
+| Geheim, adres of verschil per omgeving | Omgevingsvariabele, één keer ingelezen in een getypt optieobject. Bestaande namen blijven |
+| Door een beheerder te wijzigen | De bestaande instellingen in de app, met de standaardwaarde bij de module die hem bezit |
+| Vaste bedrijfsregel, zoals een termijn | Constante met een naam in het domeinwoord, in het domein van de module |
+| Status, soort of code die de API kent | Enum in de backend; de frontend gebruikt het type uit het API-contract |
+| Waarde die de server kent en het scherm toont | Uit het API-antwoord, niet nagebouwd |
+| Tijdzone | Eén constante per taal per repo |
+| Kleur, maat, afstand | Bestaande CSS-tokens |
+| Pakketversie | Het versiebestand van de pakketbeheerder of het Dockerfile |
+| Prijs, telefoon, feit op de website | Eén gegevensbestand met de feiten |
+| Poort voor lokaal werk | Eén bestand per repo dat scripts en configuratie lezen |
+
+Voeg alleen samen wat hetzelfde betekent, en verander daarbij de waarde niet. Een waarde die één keer voorkomt en geen bedrijfsregel, adres of geheim is, blijft waar hij staat.
+
+## Werken op elk apparaat
+| | Regel | Zwakke laptop (8 GB) | Sterke laptop (15 kernen, 24 GB) | Cloudsessie (4 vCPU, 16 GB) |
+| --- | --- | --- | --- | --- |
+| Bouwers tegelijk | kleinste van kernen / 4 en geheugen in GB / 8, naar beneden afgerond, 1 tot 4 | 1 | 3 | 1 |
+| Delen van de integratietests | kleinste van Docker-CPU's / 1,5 (naar beneden) en Docker-geheugen in GB (afgerond), 1 tot 4 | 1 | 4 | 2 |
+
+- Draai per machine hoogstens één ronde integratietests tegelijk.
+- Is je machine te zwak, doe dezelfde taak dan in een cloudsessie op dezelfde branch. Wijs het issue eerst aan jezelf toe; twee sessies werken niet aan hetzelfde issue.
+- Werken `gh pr` en `gh issue` niet in een cloudsessie, gebruik dan `gh api repos/NewData-BV/<repo>/pulls` en `/issues`.
+
 ## Testen
 - Wanneer je test, welke test je schrijft en hoe: `.claude/rules/newdata-testen.md`. Andere algemene testregels zijn er niet.
 - `node scripts/newdata-test.mjs` draait de tests die je wijziging raakt. De lagen van een repo staan in `newdata-test.json`.
