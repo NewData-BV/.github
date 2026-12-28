@@ -204,6 +204,15 @@ test('een eigen kop Testen is een fout op elke kopdiepte, behalve in newdata-tes
   assert.deepEqual(controleerTestafspraken('.github', kop), []);
 });
 
+test('het cloudscript wordt alleen vergeleken als een repo het heeft', () => {
+  const pad = 'scripts/cloud-voorbereiden.sh';
+  assert.deepEqual(controleerMap('goed'), { code: 0, uit: 'goed: ok' });
+  const { code, uit } = controleerAangepast('goed', (repo) => writeFileSync(join(repo, pad), 'anders\n'));
+  assert.equal(code, 1);
+  assert.match(uit, /^goed: scripts\/cloud-voorbereiden\.sh:1 wijkt af van NewData-BV\/\.github/);
+  assert.deepEqual(controleerAangepast('goed', (repo) => cpSync(join(HIER, 'cloud-voorbereiden.sh'), join(repo, pad))), { code: 0, uit: 'goed: ok' });
+});
+
 test('een regels.yml waarvan de job de voorwaarde mist, is een fout op de regel van de job', () => {
   const { code, uit } = controleerAangepast('goed', (repo) => cpSync(join(FIXTURES, 'regels-zonder-voorwaarde', 'regels.yml'), join(repo, '.github', 'workflows', 'regels.yml')));
   assert.equal(code, 1);
