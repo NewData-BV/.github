@@ -7,11 +7,11 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 - De titel zegt in gewone woorden wat er mis is of wat er moet komen.
 - De tekst heeft deze koppen, in deze volgorde: `## Uitkomst` (één zin, wat de gebruiker merkt), `## Probleem`, `## Na te doen` (alleen bij een fout: genummerde stappen met `**Verwacht:**` en `**Werkelijk:**`), `## Wat de code nu doet` (feiten met `bestand:regel`), `## Klaar als` (punten die je kunt testen, met `- [ ]`), en alleen met inhoud `## Buiten scope` en `## Verwijzingen`.
 - Vul bij een issue drie velden in: Priority, Estimate (uren) en milestone (het onderdeel van het product). Ze staan in hun veld op GitHub, niet in de tekst.
-- Het formulier zet het type. Iteration vul je pas in als je het werk in een sprint plant. Size, Start date en Target date vul je niet in.
+- Iteration vul je pas in als je het werk in een sprint plant. Size, Start date en Target date vul je niet in.
 - Een label is alleen nodig als het iets zegt wat type en milestone niet zeggen. Elke repo heeft `accessibility`, `dependencies` en `security`; `scripts/repo-controle.mjs` controleert dat.
 
 ## Branches
-- Werk nooit direct op `main`. Elke wijziging gaat via een branch en een PR.
+- Werk nooit direct op de standaardbranch (meestal `main`). Elke wijziging gaat via een branch en een PR.
 - Een branch heet `<type>/<issuenummer>-<korte-naam>` in kleine letters, zoals `feat/458-stello-overzicht`.
 
 ## Worktrees
@@ -22,7 +22,7 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 - Een commit en een PR-titel volgen Conventional Commits: `<type>(<module>): <wat verandert>`.
 - Type is `feat`, `fix`, `refactor`, `test`, `docs`, `ci` of `chore`.
 - Het onderwerp is Nederlands, in kleine letters, hoogstens 72 tekens, en zegt wat er voor de gebruiker verandert.
-- De PR-titel wordt de squashcommit op `main`.
+- De PR-titel wordt de squashcommit op de standaardbranch.
 - Een commit, PR-tekst en squashbericht hebben geen `Co-authored-by` van Claude en geen "Generated with/by Claude Code". Staat het er toch, haal het weg voor je commit of merget.
 
 ## Pull requests
@@ -33,8 +33,13 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 - Een PR opent als concept (`gh pr create --draft`) en gaat pas op klaar als hij gemerged mag worden.
 
 ## Release en CI
-- Een release is alleen een tag op de nieuwste standaardbranch, gezet door `.github/workflows/versie.yml` uit deze repo. Er gaat geen versiecommit naar `main` en er is geen releasebranch of bot. De versie volgt uit de Conventional Commits sinds de vorige tag; alleen `docs`, `chore`, `ci` of `test` geeft geen versie.
+- Een release is alleen een tag op de nieuwste standaardbranch, gezet door `.github/workflows/versie.yml` uit deze repo. Er gaat geen versiecommit naar de standaardbranch en er is geen releasebranch of bot. De versie volgt uit de Conventional Commits sinds de vorige tag; alleen `docs`, `chore`, `ci` of `test` geeft geen versie.
 - CI draait alleen op een PR die klaar staat: elke job heeft `if: github.event.pull_request.draft == false`, met `cancel-in-progress` per PR.
-- Er draait geen CI op een push naar `main`; de releaseworkflow test zelf voordat hij tagt.
+- Er draait geen CI op een push naar de standaardbranch; de releaseworkflow test zelf voordat hij tagt.
 - `.claude/settings.json` zet de attributie uit: `"attribution": {"commit": "", "pr": "", "sessionUrl": false}`.
 - Controle voor alle repos: `node scripts/repo-controle.mjs --org NewData-BV` in deze repo; per repo staat er `ok` of de fout met bestand en regel.
+
+## Regels voor Claude Code
+- De regels die in elke repo gelden, staan in `.claude/rules/newdata-*.md` in deze repo. Elke repo heeft er een exacte kopie van, zodat Claude Code ze vanzelf laadt.
+- Wijzig een gedeelde regel alleen hier. De check `regels` op een PR in een andere repo meldt daarna wat afwijkt, met het commando dat de nieuwe versie ophaalt.
+- Een nieuwe repo krijgt die bestanden en `.github/workflows/regels.yml` uit een andere repo.

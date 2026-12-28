@@ -1,4 +1,5 @@
 # .github
 
-## Werkafspraken
-- Lees voor je een branch, worktree, commit, PR of issue maakt de afspraken met `gh api repos/NewData-BV/.github/contents/CONTRIBUTING.md -H 'Accept: application/vnd.github.raw'` en volg ze. Ze gelden voor alle NewData-repos.
+- Deze repo is openbaar. Zet er niets in uit een andere repo van NewData-BV: geen code, issuetekst, namen of adressen.
+- `.claude/rules/newdata-*.md` en `CONTRIBUTING.md` zijn de bron voor alle repos. Een wijziging daarin moet daarna in elke repo worden opgehaald; `node scripts/repo-controle.mjs --org NewData-BV` toont waar.
+- Test: `node --test scripts/<naam>.test.mjs`.
