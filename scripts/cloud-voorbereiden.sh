@@ -42,7 +42,7 @@ gevraagde_sdks() {
 is_aanwezig() {
   local patroon="${2//./\\.}"
   if [ "$1" = "--version" ]; then patroon="^$patroon "; else patroon="^$patroon\\."; fi
-  dotnet --list-sdks 2>/dev/null | grep -q "$patroon"
+  "$3" --list-sdks 2>/dev/null | grep -q "$patroon"
 }
 
 installeer_sdk() {
@@ -61,10 +61,18 @@ zet_in_sessie() {
 
 [ -x "$DOTNET_MAP/dotnet" ] && PATH="$DOTNET_MAP:$PATH"
 
+sdks=$(gevraagde_sdks)
+ontbreekt=""
 while read -r soort versie; do
-  is_aanwezig "$soort" "$versie" && continue
-  stap ".NET SDK $versie installeren" installeer_sdk "$soort" "$versie" && PATH="$DOTNET_MAP:$PATH"
-done < <(gevraagde_sdks)
+  [ -z "$soort" ] || is_aanwezig "$soort" "$versie" dotnet || ontbreekt=ja
+done <<<"$sdks"
+
+if [ -n "$ontbreekt" ]; then
+  while read -r soort versie; do
+    is_aanwezig "$soort" "$versie" "$DOTNET_MAP/dotnet" && continue
+    stap ".NET SDK $versie installeren" installeer_sdk "$soort" "$versie" && PATH="$DOTNET_MAP:$PATH"
+  done <<<"$sdks"
+fi
 
 if [ -x "$DOTNET_MAP/dotnet" ]; then
   if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
@@ -80,11 +88,24 @@ npm_ci() (
 
 while IFS= read -r slot; do
   map=$(dirname "$slot")
+  geinstalleerd="$map/node_modules/.package-lock.json"
+  [ -f "$geinstalleerd" ] && ! [ "$slot" -nt "$geinstalleerd" ] && continue
   stap "npm ci in $map" npm_ci "$map"
 done < <(zoek -name package-lock.json -print)
 
+start_docker() {
+  service docker start || return 1
+  local poging
+  for poging in 1 2 3 4 5; do
+    docker info >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  echo "de daemon komt niet op"
+  return 1
+}
+
 if command -v docker >/dev/null 2>&1 && ! docker info >/dev/null 2>&1; then
-  stap "Docker starten" service docker start
+  stap "Docker starten" start_docker
 fi
 
 exit 0

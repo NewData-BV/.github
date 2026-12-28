@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,8 +11,10 @@ const HULPMIDDELEN = ['bash', 'cat', 'chmod', 'dirname', 'find', 'grep', 'head',
 const CSPROJ = (framework) => `<Project>\n  <PropertyGroup>\n    <TargetFramework>${framework}</TargetFramework>\n  </PropertyGroup>\n</Project>\n`;
 const INSTALLATIE = `echo "installatie $*" >> "$AANROEPEN"
 [ -z "\${INSTALLATIE_FAALT:-}" ] || { echo "geen netwerk"; exit 1; }
+versie=$2
 while [ $# -gt 1 ]; do [ "$1" = --install-dir ] && map=$2; shift; done
-mkdir -p "$map" && printf '#!/bin/sh\\n' > "$map/dotnet" && chmod +x "$map/dotnet"
+mkdir -p "$map" && printf '#!/bin/sh\\ncat "%s/sdks"\\n' "$map" > "$map/dotnet" && chmod +x "$map/dotnet"
+case "$versie" in *.*.*) echo "$versie [x]";; *) echo "$versie.100 [x]";; esac >> "$map/sdks"
 `;
 
 function zoekOpPad(naam) {
@@ -54,7 +56,8 @@ function metProject(bestanden, doe) {
         docker: regels.filter((regel) => regel.startsWith('service ')),
       };
     };
-    return doe({ map, draai, namaak, sessie: () => (existsSync(sessie) ? readFileSync(sessie, 'utf8') : '') });
+    namaak('sleep', ':');
+    return doe({ map, project, draai, namaak, sessie: () => (existsSync(sessie) ? readFileSync(sessie, 'utf8') : '') });
   } finally {
     rmSync(map, { recursive: true, force: true });
   }
@@ -83,7 +86,7 @@ test('installeert de SDK uit global.json, zet dotnet in de sessie en draait npm 
   assert.match(uitkomst.downloads[0], / https:\/\/dot\.net\/v1\/dotnet-install\.sh /);
   assert.deepEqual(uitkomst.installaties, ['installatie --version 10.0.100']);
   assert.deepEqual(uitkomst.npm, ['npm ci in .', 'npm ci in ./web']);
-  draai();
+  assert.deepEqual(draai().installaties, []);
   const dotnet = spawnSync(join(map, 'bin', 'bash'), ['-c', `. "${join(map, 'sessie')}" && command -v dotnet && echo "$DOTNET_ROOT"`], { encoding: 'utf8', env: { PATH: join(map, 'bin'), HOME: join(map, 'thuis') } });
   assert.equal(dotnet.stdout, `${join(map, 'thuis', '.dotnet', 'dotnet')}\n${join(map, 'thuis', '.dotnet')}\n`);
   assert.equal(sessie().trim().split('\n').length, 2);
@@ -103,6 +106,23 @@ test('een SDK die er al is, wordt niet opnieuw opgehaald', () => {
   metProject({ 'A.csproj': CSPROJ('net8.0') }, ({ draai }) => assert.deepEqual(draai({ SDKS: '8.0.404 [/sdk]' }).downloads, []));
 });
 
+test('ontbreekt er één SDK, dan komen alle gevraagde SDKs in ~/.dotnet', () => metProject({ 'a/A.csproj': CSPROJ('net8.0'), 'b/B.csproj': CSPROJ('net9.0') }, ({ draai }) => {
+  assert.deepEqual(draai({ SDKS: '8.0.404 [/sdk]' }).installaties, ['installatie --channel 8.0', 'installatie --channel 9.0']);
+  assert.deepEqual(draai({ SDKS: '8.0.404 [/sdk]' }).installaties, []);
+}));
+
+test('npm ci draait alleen als node_modules ontbreekt of ouder is dan package-lock.json', () => {
+  const project = { 'package-lock.json': '{}\n', 'node_modules/.package-lock.json': '{}\n', 'vers/package-lock.json': '{}\n' };
+  metProject(project, ({ project: map, draai }) => {
+    const zetTijd = (pad, seconden) => utimesSync(join(map, pad), seconden, seconden);
+    zetTijd('package-lock.json', 1000);
+    zetTijd('node_modules/.package-lock.json', 1000);
+    assert.deepEqual(draai().npm, ['npm ci in ./vers']);
+    zetTijd('package-lock.json', 2000);
+    assert.deepEqual(draai().npm, ['npm ci in .', 'npm ci in ./vers']);
+  });
+});
+
 test('een mislukte stap wordt gemeld en de andere stappen gaan door', () => metProject({ ...PROJECT, 'kapot/package-lock.json': '{}\n' }, ({ draai }) => {
   const uitkomst = draai({ INSTALLATIE_FAALT: '1' });
   assert.equal(uitkomst.code, 0);
@@ -110,12 +130,15 @@ test('een mislukte stap wordt gemeld en de andere stappen gaan door', () => metP
   assert.deepEqual(uitkomst.npm, ['npm ci in .', 'npm ci in ./kapot', 'npm ci in ./web']);
 }));
 
-test('Docker start alleen als hij er is en niet draait', () => metProject({}, ({ draai, namaak }) => {
-  namaak('service', 'echo "service $*" >> "$AANROEPEN"\nexit "${SERVICE_CODE:-0}"');
+test('Docker start alleen als hij er is en niet draait, en meldt een daemon die niet opkomt', () => metProject({}, ({ map, draai, namaak }) => {
+  const gestart = join(map, 'gestart');
+  namaak('service', `echo "service $*" >> "$AANROEPEN"\n[ -n "\${BLIJFT_UIT:-}" ] || echo > "${gestart}"\nexit "\${SERVICE_CODE:-0}"`);
   assert.deepEqual(draai().docker, []);
-  namaak('docker', 'exit "${DOCKER_CODE:-0}"');
-  assert.deepEqual(draai().docker, []);
-  assert.deepEqual(draai({ DOCKER_CODE: '1' }).docker, ['service docker start']);
-  const mislukt = draai({ DOCKER_CODE: '1', SERVICE_CODE: '1' });
-  assert.deepEqual([mislukt.code, mislukt.uit], [0, 'cloud-voorbereiden: mislukt: Docker starten']);
+  namaak('docker', `[ -n "\${DRAAIT:-}" ] || [ -f "${gestart}" ]`);
+  assert.deepEqual(draai({ DRAAIT: '1' }).docker, []);
+  const gelukt = draai();
+  assert.deepEqual([gelukt.uit, gelukt.docker], ['', ['service docker start']]);
+  rmSync(gestart);
+  assert.equal(draai({ BLIJFT_UIT: '1' }).uit, 'cloud-voorbereiden: mislukt: Docker starten\nde daemon komt niet op');
+  assert.equal(draai({ BLIJFT_UIT: '1', SERVICE_CODE: '1' }).uit, 'cloud-voorbereiden: mislukt: Docker starten');
 }));
