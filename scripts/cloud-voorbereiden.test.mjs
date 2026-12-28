@@ -7,7 +7,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'cloud-voorbereiden.sh');
-const HULPMIDDELEN = ['bash', 'cat', 'chmod', 'dirname', 'find', 'grep', 'head', 'mkdir', 'mktemp', 'mv', 'rm', 'sed', 'sort', 'tail'];
+const HULPMIDDELEN = ['bash', 'nohup', 'cat', 'chmod', 'dirname', 'find', 'grep', 'head', 'mkdir', 'mktemp', 'mv', 'rm', 'sed', 'sleep', 'sort', 'tail'];
 const CSPROJ = (framework) => `<Project>\n  <PropertyGroup>\n    <TargetFramework>${framework}</TargetFramework>\n  </PropertyGroup>\n</Project>\n`;
 const INSTALLATIE = `echo "installatie $*" >> "$AANROEPEN"
 [ -z "\${INSTALLATIE_FAALT:-}" ] || { echo "geen netwerk"; exit 1; }
@@ -53,10 +53,9 @@ function metProject(bestanden, doe) {
         downloads: regels.filter((regel) => regel.startsWith('curl ')),
         installaties: regels.filter((regel) => regel.startsWith('installatie ')).map((regel) => regel.replace(/ --install-dir .*/, '')),
         npm: regels.filter((regel) => regel.startsWith('npm ')).map((regel) => regel.replace(project, '.')).sort(),
-        docker: regels.filter((regel) => regel.startsWith('service ')),
+        docker: regels.filter((regel) => regel.startsWith('dockerd')),
       };
     };
-    namaak('sleep', ':');
     return doe({ map, project, draai, namaak, sessie: () => (existsSync(sessie) ? readFileSync(sessie, 'utf8') : '') });
   } finally {
     rmSync(map, { recursive: true, force: true });
@@ -132,13 +131,12 @@ test('een mislukte stap wordt gemeld en de andere stappen gaan door', () => metP
 
 test('Docker start alleen als hij er is en niet draait, en meldt een daemon die niet opkomt', () => metProject({}, ({ map, draai, namaak }) => {
   const gestart = join(map, 'gestart');
-  namaak('service', `echo "service $*" >> "$AANROEPEN"\n[ -n "\${BLIJFT_UIT:-}" ] || echo > "${gestart}"\nexit "\${SERVICE_CODE:-0}"`);
+  namaak('dockerd', `echo dockerd >> "$AANROEPEN"\n[ -z "\${BLIJFT_UIT:-}" ] || { echo "poort bezet"; exit 1; }\necho > "${gestart}"`);
   assert.deepEqual(draai().docker, []);
   namaak('docker', `[ -n "\${DRAAIT:-}" ] || [ -f "${gestart}" ]`);
   assert.deepEqual(draai({ DRAAIT: '1' }).docker, []);
   const gelukt = draai();
-  assert.deepEqual([gelukt.uit, gelukt.docker], ['', ['service docker start']]);
+  assert.deepEqual([gelukt.uit, gelukt.docker], ['', ['dockerd']]);
   rmSync(gestart);
-  assert.equal(draai({ BLIJFT_UIT: '1' }).uit, 'cloud-voorbereiden: mislukt: Docker starten\nde daemon komt niet op');
-  assert.equal(draai({ BLIJFT_UIT: '1', SERVICE_CODE: '1' }).uit, 'cloud-voorbereiden: mislukt: Docker starten');
+  assert.equal(draai({ BLIJFT_UIT: '1' }).uit, 'cloud-voorbereiden: mislukt: Docker starten\npoort bezet\nde daemon komt niet op');
 }));
