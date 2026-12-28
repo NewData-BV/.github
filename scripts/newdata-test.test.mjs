@@ -391,6 +391,78 @@ test('overslaan, alleen en vaste wachttijd worden per taal herkend', () => {
   assert.deepEqual(tel('test_a.py', '@unittest.skip("stuk")\n@unittest.skipIf(x, "zie #12")\ntime.sleep(0.05)\ntime.sleep(0.1)\ntime.sleep(PAUZE)\n'), { overgeslagen: [1], vasteWachttijd: [4, 5] });
 });
 
+const wachttijden = (pad, regels) => zoekOvertredingen(pad, regels.join('\n')).vasteWachttijd;
+
+test('wachten via een timer telt als vaste wachttijd boven 0,05 seconde', () => {
+  assert.deepEqual(wachttijden('a.test.ts', [
+    'await new Promise((klaar) => setTimeout(klaar, 51));',
+    'await new Promise<void>(klaar => { setTimeout(() => klaar(), 1_500); });',
+    'await new Promise((klaar) => setTimeout(klaar, 50));',
+    'setTimeout(() => stop(), 5000);',
+    'await new Promise((klaar) => setTimeout(klaar, duur));',
+    'await Promise.race([klus, new Promise((klaar) => setTimeout(klaar, 5000))]);',
+  ]), [1, 2]);
+  assert.deepEqual(wachttijden('A.cs', [
+    'await Task.Delay(500);',
+    'await Task.Delay(TimeSpan.FromSeconds(0.5));',
+    'await Task.Delay(50);',
+    'await Task.Delay(TimeSpan.FromMilliseconds(50));',
+  ]), [1, 2]);
+});
+
+test('setTimeout uit timers/promises wordt onder elke naam herkend', () => {
+  for (const [invoer, aanroep] of [
+    ["import { setTimeout } from 'node:timers/promises';", 'setTimeout'],
+    ["import { setInterval, setTimeout as wacht } from 'timers/promises';", 'wacht'],
+    ["import * as timers from 'node:timers/promises';", 'timers.setTimeout'],
+    ["const { setTimeout: wacht } = require('timers/promises');", 'wacht'],
+  ]) assert.deepEqual(wachttijden('a.test.mjs', ["import a from './a.mjs';", invoer, `await ${aanroep}(200);`, `await ${aanroep}(20);`]), [3], invoer);
+  assert.deepEqual(wachttijden('a.test.mjs', ['await wacht(200);']), []);
+});
+
+test('Task.Delay met een token of in een wedloop is geen vaste wachttijd', () => {
+  assert.deepEqual(wachttijden('A.cs', [
+    'await Task.Delay(500, token);',
+    'await Task.Delay(TimeSpan.FromMinutes(5), token);',
+    'await Task.WhenAny(klus, Task.Delay(TimeSpan.FromSeconds(20)));',
+  ]), []);
+});
+
+test('een wachtstap in een peillus mag, in een lus die alleen telt niet', () => {
+  assert.deepEqual(wachttijden('a.test.mjs', [
+    'while (!klaar()) {',
+    '  await new Promise((door) => setTimeout(door, 100));',
+    '}',
+    'for (let poging = 0; poging < 9 && !klaar(); poging += 1) await new Promise((door) => setTimeout(door, 100));',
+    'for (let ronde = 0; ronde < 9; ronde += 1) await new Promise((door) => setTimeout(door, 100));',
+    "test('wacht while bezig', async () => {",
+    '  await new Promise((door) => setTimeout(door, 100));',
+    '});',
+  ]), [5, 7]);
+  assert.deepEqual(wachttijden('A.cs', [
+    'for (var poging = 0; poging < 9 && !Klaar(); poging++)',
+    '{',
+    '    await Task.Delay(100);',
+    '}',
+    'while (true)',
+    '{',
+    '    try { return Open(); }',
+    '    catch (IOException)',
+    '    {',
+    '        await Task.Delay(100);',
+    '    }',
+    '}',
+    'foreach (var rij in rijen)',
+    '{',
+    '    await Task.Delay(100);',
+    '}',
+    'for (var ronde = 0; ronde < 9; ronde++)',
+    '{',
+    '    await Task.Delay(100);',
+    '}',
+  ]), [15, 19]);
+});
+
 test('een toets op verstreken tijd wordt herkend, ook via een variabele', () => {
   const regels = (pad, tekst) => zoekOvertredingen(pad, tekst).tijdmeting;
   assert.deepEqual(regels('a.test.mjs', 'const begin = performance.now();\nconst duur = performance.now() - begin;\nconsole.log(duur);\nassert.ok(duur < 200);\n'), [4]);

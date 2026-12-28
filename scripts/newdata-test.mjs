@@ -675,15 +675,63 @@ function heleOpdracht(regels, begin) {
   return open() > 0 ? { tekst: regels[begin], laatste: begin } : { tekst, laatste };
 }
 
+function peiltVoorwaarde(kop) {
+  const delen = kop.slice(1, -1).split(';');
+  if (delen.length !== 3) return false;
+  const [voorwaarde, stap] = [delen[1].trim(), delen[2]];
+  const teller = stap.match(WOORD)?.[0];
+  return /&&|\|\|/.test(voorwaarde) || !teller || !woordenVan(voorwaarde).has(teller);
+}
+
+function isPeillus(tekst) {
+  if (/^\s*(?:while|do)\b/.test(tekst)) return true;
+  const lus = tekst.match(/^\s*for\s*(?:await\s*)?(?=\()/);
+  return Boolean(lus) && peiltVoorwaarde(leesArgumenten(tekst, lus[0].length));
+}
+
 function staatInWachtlus(regels, plek) {
   let inspringing = regels[plek].search(/\S/);
   for (let eerder = plek - 1; eerder >= 0 && inspringing > 0; eerder--) {
     const diepte = regels[eerder].search(/\S/);
     if (diepte < 0 || diepte >= inspringing) continue;
-    if (/\bwhile\b/.test(regels[eerder])) return true;
-    if (!/^\s*\{\s*$/.test(regels[eerder])) inspringing = diepte;
+    if (isPeillus(regels.slice(eerder, eerder + 10).join('\n'))) return true;
+    if (!/^\s*[{)]/.test(regels[eerder])) inspringing = diepte;
   }
   return false;
+}
+
+const GETAL = String.raw`(?<getal>\d[\d_]*(?:\.\d+)?)`;
+const JS_TIMERBELOFTE = new RegExp(String.raw`\bnew\s+Promise\s*(?:<[^>]*>)?\s*\(\s*\(?\s*(?<klaar>[\w$]+)[^)=]*\)?\s*=>\s*\{?\s*(?:(?:window|globalThis)\.)?setTimeout\s*\(\s*(?:\k<klaar>|\(\)\s*=>\s*\k<klaar>\([^)]*\))\s*,\s*${GETAL}\s*\)`, 'g');
+const JS_TIMERIMPORT = /(?:import\s+(?<import>[^;'"]+?)\s+from\s*|(?:const|let|var)\s+(?<const>[^;=]+?)\s*=\s*(?:await\s+import|require)\s*\(\s*)['"](?:node:)?timers\/promises['"]/g;
+const CS_WACHT = new RegExp(String.raw`\bawait\s+Task\.Delay\(\s*${GETAL}\s*\)`, 'g');
+const CS_WACHT_TIJDSDUUR = new RegExp(String.raw`\bTask\.Delay\(\s*TimeSpan\.From(?<eenheid>Milliseconds|Seconds|Minutes|Hours|Days)\(\s*${GETAL}\s*\)\s*\)`, 'g');
+const SECONDEN_PER_EENHEID = { Milliseconds: 0.001, Seconds: 1, Minutes: 60, Hours: 3600, Days: 86_400 };
+const WEDLOOP = /(?:\bPromise\.race|\bTask\.WhenAny)\s*\([^;]*$/;
+
+function timernamen(tekst) {
+  return [...tekst.matchAll(JS_TIMERIMPORT)].flatMap(({ groups }) => {
+    const invoer = groups.import ?? groups.const;
+    const los = invoer.match(/\{[^}]*\bsetTimeout\b(?:\s*(?:as|:)\s*([\w$]+))?/);
+    if (los) return [los[1] ?? 'setTimeout'];
+    const geheel = invoer.match(/^(?:\*\s*as\s+)?([\w$]+)$/);
+    return geheel ? [`${geheel[1]}.setTimeout`] : [];
+  });
+}
+
+function zoekTimerwachten(taal, tekst) {
+  const patronen = taal === 'cs' ? [CS_WACHT, CS_WACHT_TIJDSDUUR] : [];
+  if (taal === 'js') {
+    const namen = timernamen(tekst).map((naam) => naam.replace(/[.$]/g, '\\$&'));
+    patronen.push(JS_TIMERBELOFTE, ...namen.map((naam) => new RegExp(String.raw`(?<![\w.$])${naam}\s*\(\s*${GETAL}\s*[,)]`, 'g')));
+  }
+  const regels = tekst.split('\n');
+  return patronen.flatMap((patroon) => [...tekst.matchAll(patroon)]).filter(({ index, groups }) => {
+    const seconden = Number(groups.getal.replaceAll('_', '')) * SECONDEN_PER_EENHEID[groups.eenheid ?? 'Milliseconds'];
+    if (seconden <= MAX_WACHT_SECONDEN || WEDLOOP.test(tekst.slice(Math.max(0, index - 300), index))) return false;
+    const ervoor = tekst.slice(tekst.lastIndexOf('\n', index - 1) + 1, index);
+    const inPeillus = [...ervoor.matchAll(/\b(?:while|for|do)\b/g)].some((lus) => isPeillus(ervoor.slice(lus.index)));
+    return !inPeillus && !staatInWachtlus(regels, regelnummer(tekst, index) - 1);
+  }).map(({ index }) => regelnummer(tekst, index));
 }
 
 export function zoekTijdmetingen(tekst) {
@@ -735,6 +783,7 @@ export function zoekOvertredingen(pad, tekst) {
       if (/\bSkip\s*=/.test(argumenten) && !ISSUE.test(argumenten)) gevonden.overgeslagen.push(regelnummer(tekst, treffer.index));
     }
   }
+  gevonden.vasteWachttijd.push(...zoekTimerwachten(taal, tekst));
   gevonden.tijdmeting = zoekTijdmetingen(tekst);
   for (const soort of BEKENDE_SOORTEN) gevonden[soort] = [...gevonden[soort]].sort((links, rechts) => links - rechts);
   return gevonden;
