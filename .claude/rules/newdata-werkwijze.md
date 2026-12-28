@@ -2,7 +2,7 @@
 
 De bron van dit bestand is `NewData-BV/.github`. Wijzig hem daar met een PR, niet hier.
 
-- Lees voor je een branch, worktree, commit, PR of issue maakt de afspraken met `gh api repos/NewData-BV/.github/contents/CONTRIBUTING.md -H 'Accept: application/vnd.github.raw'` en volg ze.
+- Lees voor je een branch, worktree, commit, PR of issue maakt de afspraken met `curl -fsSL https://raw.githubusercontent.com/NewData-BV/.github/HEAD/CONTRIBUTING.md` en volg ze.
 
 ## Code
 
