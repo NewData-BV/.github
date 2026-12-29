@@ -83,6 +83,16 @@ Voeg alleen samen wat hetzelfde betekent, en verander daarbij de waarde niet. Ee
 - Is je machine te zwak, doe dezelfde taak dan in een cloudsessie op dezelfde branch. Wijs het issue eerst aan jezelf toe; twee sessies werken niet aan hetzelfde issue.
 - Werken `gh pr` en `gh issue` niet in een cloudsessie, gebruik dan `gh api repos/NewData-BV/<repo>/pulls` en `/issues`.
 
+## README en docs
+Elke repo heeft dezelfde opbouw, zodat je overal weet waar je kijkt.
+
+- `README.md` heeft bovenaan de naam, één zin over wat het is en links. Daarna deze koppen, in deze volgorde: `## Snel starten`, `## Dagelijks gebruik`, `## Techniek` (mag weg), `## Documentatie`, `## Bijdragen`.
+- De README bevat alleen wat je nodig hebt om te beginnen. Langere uitleg staat in `docs/`.
+- `docs/README.md` noemt alle documenten onder `Leren` (een eerste kennismaking), `Handleidingen` (stappen voor één taak), `Naslag` (feiten om op te zoeken) en `Achtergrond` (waarom iets zo is). Een lege groep laat je weg.
+- Een verwijzing naar een bestand is een link. Een opdracht, poort of versie controleer je in de code voor je hem opschrijft.
+- `scripts/repo-controle.mjs` controleert of beide bestanden er zijn en of de koppen kloppen.
+- De opbouw volgt [Standard Readme](https://github.com/RichardLitt/standard-readme/blob/main/spec.md) en [Diátaxis](https://diataxis.fr/).
+
 ## Testen
 - Wanneer je test, welke test je schrijft en hoe: `.claude/rules/newdata-testen.md`. Andere algemene testregels zijn er niet.
 - `node scripts/newdata-test.mjs` draait de tests die je wijziging raakt. De lagen van een repo staan in `newdata-test.json`.

@@ -5,7 +5,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { controleer, controleerGedeeldeBestanden, controleerHoofdinstructie, controleerLabels, controleerTestafspraken } from './repo-controle.mjs';
+import { controleer, controleerDocumentatie, controleerGedeeldeBestanden, controleerHoofdinstructie, controleerLabels, controleerTestafspraken } from './repo-controle.mjs';
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HIER, 'repo-controle.mjs');
@@ -223,4 +223,20 @@ test('een job in regels.yml zonder if krijgt alleen het advies met de volledige 
   const regelcheck = 'on:\n  pull_request:\njobs:\n  regels:\n    runs-on: ubuntu-latest\n';
   const fouten = controleer('voorbeeld', { '.claude/settings.json': INSTELLINGEN, '.github/workflows/release.yml': RELEASE, '.github/workflows/regels.yml': regelcheck });
   assert.deepEqual(fouten.map(({ regel, fout }) => [regel, fout]), [[4, "job regels van de regelcheck mist zijn voorwaarde; zet if: vars.CI_OVERSLAAN != 'true' && github.event.pull_request.draft == false"]]);
+});
+
+test('een repo zonder README en docs/README.md meldt beide bestanden', () => {
+  assert.deepEqual(controleerDocumentatie('voorbeeld', {}).map(({ bestand }) => bestand), ['README.md', 'docs/README.md']);
+});
+
+test('een README met een ontbrekende kop en een verkeerde volgorde meldt beide fouten', () => {
+  const { code, uit } = controleerAangepast('goed', (repo) => {
+    writeFileSync(join(repo, 'README.md'), '# Voorbeeld\n\n## Documentatie\n\n## Snel starten\n\n## Bijdragen\n');
+  });
+  assert.equal(code, 1);
+  assert.equal(uit, 'goed: README.md:1 mist de kop "## Dagelijks gebruik"; README.md:3 kop "## Documentatie" staat te vroeg; de volgorde is Snel starten, Dagelijks gebruik, Documentatie, Bijdragen');
+});
+
+test('de centrale repos hoeven geen docs/README.md te hebben', () => {
+  assert.deepEqual(controleerDocumentatie('.github', {}), []);
 });

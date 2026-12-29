@@ -20,6 +20,9 @@ const REGELCHECK = `${WERKSTROMEN}/regels.yml`;
 const TESTKOP = /^#{1,6}\s+testen\s*:?\s*#*\s*$/i;
 const HOOFDINSTRUCTIE = 'CLAUDE.md';
 const MAX_BYTES_HOOFDINSTRUCTIE = 10_000;
+const LEESMIJ = 'README.md';
+const DOCUMENTENLIJST = 'docs/README.md';
+const LEESMIJKOPPEN = ['Snel starten', 'Dagelijks gebruik', 'Documentatie', 'Bijdragen'];
 const BRONMAP = dirname(dirname(fileURLToPath(import.meta.url)));
 const VERSIESTAP = 'NewData-BV/.github/.github/workflows/versie.yml@';
 const CONCEPTFILTER = 'github.event.pull_request.draft == false';
@@ -172,6 +175,22 @@ export function controleerHoofdinstructie(tekst) {
   return fouten;
 }
 
+export function controleerDocumentatie(naam, bestanden) {
+  if (CENTRALE_REPOS.has(naam)) return [];
+  const fouten = [LEESMIJ, DOCUMENTENLIJST].filter((pad) => bestanden[pad] === undefined)
+    .map((pad) => ({ bestand: pad, regel: 1, fout: 'ontbreekt; zie "README en docs" in CONTRIBUTING.md van NewData-BV/.github' }));
+  if (bestanden[LEESMIJ] === undefined) return fouten;
+  const regels = zonderRegeleinden(bestanden[LEESMIJ]).split('\n').map((regel) => regel.trimEnd());
+  let vorige = -1;
+  for (const kop of LEESMIJKOPPEN) {
+    const plek = regels.indexOf(`## ${kop}`);
+    if (plek < 0) fouten.push({ bestand: LEESMIJ, regel: 1, fout: `mist de kop "## ${kop}"` });
+    else if (plek < vorige) fouten.push({ bestand: LEESMIJ, regel: plek + 1, fout: `kop "## ${kop}" staat te vroeg; de volgorde is ${LEESMIJKOPPEN.join(', ')}` });
+    vorige = Math.max(vorige, plek);
+  }
+  return fouten;
+}
+
 export function controleerLabels(labels) {
   return GEDEELDE_LABELS.filter((label) => !labels.includes(label))
     .map((label) => ({ bestand: 'labels', regel: 1, fout: `label ${label} ontbreekt` }));
@@ -197,7 +216,7 @@ export function leesBron(map) {
 }
 
 export function leesMap(map) {
-  const bestanden = { ...leesPaden(map, [INSTELLINGEN, HOOFDINSTRUCTIE, TESTCONFIGURATIE, ...ALLE_GEDEELDE_BESTANDEN]), ...leesRegels(map) };
+  const bestanden = { ...leesPaden(map, [INSTELLINGEN, HOOFDINSTRUCTIE, TESTCONFIGURATIE, LEESMIJ, DOCUMENTENLIJST, ...ALLE_GEDEELDE_BESTANDEN]), ...leesRegels(map) };
   const werkstromen = join(map, WERKSTROMEN);
   if (!existsSync(werkstromen)) return bestanden;
   return { ...bestanden, ...leesPaden(map, readdirSync(werkstromen).filter((naam) => /\.ya?ml$/.test(naam)).map((naam) => `${WERKSTROMEN}/${naam}`)) };
@@ -234,7 +253,7 @@ function leesGitHubRegels(repo, map = REGELS) {
 }
 
 export function leesGitHub(repo) {
-  const los = [INSTELLINGEN, HOOFDINSTRUCTIE, TESTCONFIGURATIE, ...ALLE_GEDEELDE_BESTANDEN].map((pad) => [pad, leesRuw(repo, pad)]).filter(([, tekst]) => tekst !== undefined);
+  const los = [INSTELLINGEN, HOOFDINSTRUCTIE, TESTCONFIGURATIE, LEESMIJ, DOCUMENTENLIJST, ...ALLE_GEDEELDE_BESTANDEN].map((pad) => [pad, leesRuw(repo, pad)]).filter(([, tekst]) => tekst !== undefined);
   return { ...Object.fromEntries(los), ...leesGitHubWerkstromen(repo), ...leesGitHubRegels(repo) };
 }
 
@@ -277,7 +296,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     const bron = leesBron(BRONMAP);
     for (const { naam, lees, labels } of doelen(process.argv.slice(2))) {
       const bestanden = lees();
-      const fouten = [...controleer(naam, bestanden), ...controleerHoofdinstructie(bestanden[HOOFDINSTRUCTIE]), ...controleerGedeeldeBestanden(naam, bestanden, bron), ...controleerTestafspraken(naam, bestanden), ...(labels ? controleerLabels(labels()) : [])];
+      const fouten = [...controleer(naam, bestanden), ...controleerHoofdinstructie(bestanden[HOOFDINSTRUCTIE]), ...controleerGedeeldeBestanden(naam, bestanden, bron), ...controleerTestafspraken(naam, bestanden), ...controleerDocumentatie(naam, bestanden), ...(labels ? controleerLabels(labels()) : [])];
       if (fouten.length) isRood = true;
       console.log(formatteer(naam, fouten));
     }
