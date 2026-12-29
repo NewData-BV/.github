@@ -7,7 +7,7 @@ De bron van dit bestand is `NewData-BV/.github`. Wijzig hem daar met een PR, nie
 - Tijdens het werk en voor een push: `node scripts/newdata-test.mjs`. Dat kiest de tests die je wijziging raakt. Kies zelf geen bredere set.
 - `node scripts/newdata-test.mjs alles` draait alleen in de nachtronde of als iemand erom vraagt.
 - Is een run groen en is er niets gewijzigd, draai hem dan niet opnieuw. Faalt er iets, draai alleen die test tot hij groen is.
-- Alleen docs of regeltekst gewijzigd: geen tests.
+- Alleen docs of regeltekst gewijzigd: geen tests. Zit er een besluitbestand bij, draai dan wel `node scripts/newdata-test.mjs`.
 - UI gewijzigd: bekijk het scherm daarna één keer zelf in de browser.
 
 ## Welke test

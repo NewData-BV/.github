@@ -175,17 +175,97 @@ export function zoekWijzigingen(repo, basis) {
 }
 
 const BESLUITBESTAND = /(^|\/)(besluiten|decisions)\/.*\.md$|(^|\/)[^/]*(besluiten|decisions)[^/]*\.md$/i;
-const BESLUITREGEL = /^(#{1,6}\s|[-*]\s|\d+\.\s|\|)/;
-const MAG_WIJZIGEN = /vervangen|superseded|^\W*status\b/i;
+const STATUSREGEL = /^\W*status\**\s*:\W*[\p{L}\p{N}]/iu;
+const STATUSKOP = /^#{1,6}\s+status\W*$/i;
+const TUSSENKOP = /^#{1,6}\s/;
+const LIJSTPUNT = /^([-*+]|\d+\.)\s/;
+const TABELSCHEIDING = /^\|[\s:|-]+$/;
+const SCHEIDINGSLIJN = /^-{3,}$/;
+const CITAATTEKEN = /^(>\s?)+/;
 
-const BESTANDSVERWIJZING = /[\p{L}\p{N}_./-]+\.(?:cs|tsx?|mjs|js|json|md|ya?ml|py|sh|ps1)\b(?::\d+)?/gu;
+const BESTANDSVERWIJZING = /(?<![\p{L}\p{N}_./-])(?:(?:src|tests|apps|deploy|docs|scripts|tools|e2e|library|\.claude|\.github)\/[\p{L}\p{N}_./-]+|[\p{L}\p{N}_./-]+\.(?:cs|tsx?|mjs|json|md|ya?ml|py|sh|ps1)\b|[\p{L}\p{N}_./-]*\/[\p{L}\p{N}_./-]+\.js\b)(?::\d+(?:-\d+)?)?/gu;
 
-function zonderVerwijzingen(tekst) {
-  return tekst.replace(BESTANDSVERWIJZING, '§');
+function vergelijkbareTekst(tekst) {
+  return tekst.replace(BESTANDSVERWIJZING, '§').replace(/\s+/g, ' ').trim();
 }
 
-function rijsleutel(regel) {
-  return zonderVerwijzingen(regel).split('|').slice(0, 3).map((cel) => cel.trim()).join('|');
+function tabelcellen(regel) {
+  return regel.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(vergelijkbareTekst);
+}
+
+function kolomnamen(regel) {
+  const aantal = new Map();
+  return tabelcellen(regel).map((cel) => {
+    const naam = cel.toLowerCase().replaceAll('*', '');
+    aantal.set(naam, (aantal.get(naam) ?? 0) + 1);
+    return aantal.get(naam) === 1 ? naam : `${naam} ${aantal.get(naam)}`;
+  });
+}
+
+function leesBlokken(regels) {
+  const blokken = [];
+  const inKoptekst = regels[0]?.tekst === '---' ? regels.findIndex(({ tekst }, plek) => plek > 0 && tekst === '---') : -1;
+  let blok;
+  let onderStatuskop = false;
+  regels.forEach(({ regel, tekst }, plek) => {
+    if (tekst === '' || tekst.startsWith('|') || SCHEIDINGSLIJN.test(tekst)) {
+      blok = undefined;
+      if (tekst !== '') onderStatuskop = false;
+      return;
+    }
+    const isKop = TUSSENKOP.test(tekst);
+    const isStatus = STATUSREGEL.test(tekst) || (onderStatuskop && !isKop);
+    onderStatuskop = STATUSKOP.test(tekst);
+    if (blok && !isKop && !isStatus && !LIJSTPUNT.test(tekst)) {
+      blok.tekst += ` ${tekst}`;
+      return;
+    }
+    blok = { regel, tekst, isKop, isStatus };
+    blokken.push(blok);
+    if (isKop || isStatus || plek < inKoptekst) blok = undefined;
+  });
+  return blokken.map((gelezen) => ({ ...gelezen, inhoud: gelezen.isStatus ? 'status' : vergelijkbareTekst(gelezen.tekst) }));
+}
+
+function leesRijen(regels) {
+  const rijen = [];
+  let kolommen;
+  for (const { regel, tekst } of regels) {
+    if (!tekst.startsWith('|')) kolommen = undefined;
+    else if (!TABELSCHEIDING.test(tekst)) {
+      kolommen ??= kolomnamen(tekst);
+      rijen.push({ regel, tekst, cellen: new Map(tabelcellen(tekst).map((cel, plek) => [kolommen[plek], cel])) });
+    }
+  }
+  return rijen;
+}
+
+function leesBesluittekst(tekst) {
+  const regels = tekst.split('\n').map((ruw, plek) => ({ regel: plek + 1, tekst: ruw.trim().replace(CITAATTEKEN, '') }));
+  return { blokken: leesBlokken(regels), rijen: leesRijen(regels) };
+}
+
+function zonderTegenhanger(oud, nieuw, vergelijkingen) {
+  const vrij = [...nieuw];
+  return vergelijkingen.reduce((over, isGelijk) => over.filter((item) => {
+    const plek = vrij.findIndex((kandidaat) => isGelijk(item, kandidaat));
+    if (plek >= 0) vrij.splice(plek, 1);
+    return plek < 0;
+  }), oud);
+}
+
+const isZelfdeBlok = (oud, nieuw) => oud.isKop === nieuw.isKop && oud.inhoud === nieuw.inhoud;
+const isAangevuldBlok = (oud, nieuw) => !oud.isKop && !oud.isStatus && nieuw.inhoud.startsWith(`${oud.inhoud} `);
+const isZelfdeRij = (oud, nieuw) => [...oud.cellen].every(([kolom, cel]) => cel === nieuw.cellen.get(kolom));
+const isRijMetAndereStatus = (oud, nieuw) => [...oud.cellen].every(([kolom, cel]) => cel === nieuw.cellen.get(kolom) || (kolom === 'status' && Boolean(nieuw.cellen.get(kolom))));
+
+function zoekGewijzigdeBesluittekst(oudeTekst, nieuweTekst) {
+  const oud = leesBesluittekst(oudeTekst);
+  const nieuw = leesBesluittekst(nieuweTekst);
+  return [
+    ...zonderTegenhanger(oud.blokken, nieuw.blokken, [isZelfdeBlok, isAangevuldBlok]),
+    ...zonderTegenhanger(oud.rijen, nieuw.rijen, [isZelfdeRij, isRijMetAndereStatus]),
+  ];
 }
 
 export function zoekVerdwenenBesluiten(repo, afsplitsing) {
@@ -193,16 +273,10 @@ export function zoekVerdwenenBesluiten(repo, afsplitsing) {
   const huidige = new Set(repo.bestanden.filter((pad) => BESLUITBESTAND.test(pad)).map(repo.lees));
   return inBasis.flatMap((pad) => {
     const oud = git(repo.wortel, ['show', `${afsplitsing}:${pad}`]);
-    if (!repo.bestaat.has(pad)) return huidige.has(oud) ? [] : [{ bestand: pad, regel: 1, fout: 'besluitbestand is verwijderd; een besluit blijft staan' }];
-    const nieuw = repo.lees(pad);
-    const vergelijkbaar = zonderVerwijzingen(nieuw);
-    const rijen = new Set(nieuw.split('\n').filter((regel) => regel.startsWith('|')).map(rijsleutel));
-    return oud.split('\n').flatMap((ruw, plek) => {
-      const regel = ruw.trim();
-      if (!BESLUITREGEL.test(regel) || MAG_WIJZIGEN.test(regel.replace(/^[-*]\s+/, ''))) return [];
-      const staatEr = regel.startsWith('|') ? rijen.has(rijsleutel(regel)) : vergelijkbaar.includes(zonderVerwijzingen(regel));
-      return staatEr ? [] : [{ bestand: pad, regel: plek + 1, fout: `besluit is verwijderd of herschreven zonder status vervangen: ${regel.slice(0, 80)}` }];
-    });
+    if (huidige.has(oud)) return [];
+    if (!repo.bestaat.has(pad)) return [{ bestand: pad, regel: 1, fout: 'besluitbestand is verwijderd; een besluit blijft staan' }];
+    return zoekGewijzigdeBesluittekst(oud, repo.lees(pad))
+      .map(({ regel, tekst }) => ({ bestand: pad, regel, fout: `besluit is verwijderd of herschreven; laat de tekst staan en zet de status op vervangen: ${tekst.slice(0, 80)}` }));
   });
 }
 
