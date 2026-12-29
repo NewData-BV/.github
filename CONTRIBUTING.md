@@ -84,7 +84,7 @@ Voeg alleen samen wat hetzelfde betekent, en verander daarbij de waarde niet. Ee
 - Werken `gh pr` en `gh issue` niet in een cloudsessie, gebruik dan `gh api repos/NewData-BV/<repo>/pulls` en `/issues`.
 
 ## README en docs
-Elke repo heeft dezelfde opbouw, zodat je overal weet waar je kijkt. `project-template` is het voorbeeld.
+Elke repo heeft dezelfde opbouw, zodat je overal weet waar je kijkt.
 
 - `README.md` heeft bovenaan de naam, één zin over wat het is en links. Daarna deze koppen, in deze volgorde: `## Snel starten`, `## Dagelijks gebruik`, `## Techniek` (mag weg), `## Documentatie`, `## Bijdragen`.
 - De README bevat alleen wat je nodig hebt om te beginnen. Langere uitleg staat in `docs/`.

@@ -178,7 +178,7 @@ export function controleerHoofdinstructie(tekst) {
 export function controleerDocumentatie(naam, bestanden) {
   if (CENTRALE_REPOS.has(naam)) return [];
   const fouten = [LEESMIJ, DOCUMENTENLIJST].filter((pad) => bestanden[pad] === undefined)
-    .map((pad) => ({ bestand: pad, regel: 1, fout: 'ontbreekt; neem de opbouw over uit project-template' }));
+    .map((pad) => ({ bestand: pad, regel: 1, fout: 'ontbreekt; zie "README en docs" in CONTRIBUTING.md van NewData-BV/.github' }));
   if (bestanden[LEESMIJ] === undefined) return fouten;
   const regels = zonderRegeleinden(bestanden[LEESMIJ]).split('\n').map((regel) => regel.trimEnd());
   let vorige = -1;
