@@ -178,12 +178,12 @@ const BESLUITBESTAND = /(^|\/)(besluiten|decisions)\/.*\.md$|(^|\/)[^/]*(besluit
 const STATUSREGEL = /^\W*status\**\s*:\W*[\p{L}\p{N}]/iu;
 const STATUSKOP = /^#{1,6}\s+status\W*$/i;
 const TUSSENKOP = /^#{1,6}\s/;
-const LIJSTPUNT = /^([-*]|\d+\.)\s/;
+const LIJSTPUNT = /^([-*+]|\d+\.)\s/;
 const TABELSCHEIDING = /^\|[\s:|-]+$/;
 const SCHEIDINGSLIJN = /^-{3,}$/;
 const CITAATTEKEN = /^(>\s?)+/;
 
-const BESTANDSVERWIJZING = /(?<![\p{L}\p{N}_./-])(?:(?:src|tests|apps|deploy|server|frontend|docs|scripts|tools|e2e|library|\.claude|\.github)\/[\p{L}\p{N}_./-]+|[\p{L}\p{N}_./-]+\.(?:cs|tsx?|mjs|json|md|ya?ml|py|sh|ps1)\b|[\p{L}\p{N}_./-]*\/[\p{L}\p{N}_./-]+\.js\b)(?::\d+(?:-\d+)?)?/gu;
+const BESTANDSVERWIJZING = /(?<![\p{L}\p{N}_./-])(?:(?:src|tests|apps|deploy|docs|scripts|tools|e2e|library|\.claude|\.github)\/[\p{L}\p{N}_./-]+|[\p{L}\p{N}_./-]+\.(?:cs|tsx?|mjs|json|md|ya?ml|py|sh|ps1)\b|[\p{L}\p{N}_./-]*\/[\p{L}\p{N}_./-]+\.js\b)(?::\d+(?:-\d+)?)?/gu;
 
 function vergelijkbareTekst(tekst) {
   return tekst.replace(BESTANDSVERWIJZING, '§').replace(/\s+/g, ' ').trim();
@@ -196,7 +196,7 @@ function tabelcellen(regel) {
 function kolomnamen(regel) {
   const aantal = new Map();
   return tabelcellen(regel).map((cel) => {
-    const naam = cel.toLowerCase();
+    const naam = cel.toLowerCase().replaceAll('*', '');
     aantal.set(naam, (aantal.get(naam) ?? 0) + 1);
     return aantal.get(naam) === 1 ? naam : `${naam} ${aantal.get(naam)}`;
   });
@@ -210,6 +210,7 @@ function leesBlokken(regels) {
   regels.forEach(({ regel, tekst }, plek) => {
     if (tekst === '' || tekst.startsWith('|') || SCHEIDINGSLIJN.test(tekst)) {
       blok = undefined;
+      if (tekst !== '') onderStatuskop = false;
       return;
     }
     const isKop = TUSSENKOP.test(tekst);
