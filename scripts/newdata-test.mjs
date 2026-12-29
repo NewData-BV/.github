@@ -175,12 +175,15 @@ export function zoekWijzigingen(repo, basis) {
 }
 
 const BESLUITBESTAND = /(^|\/)(besluiten|decisions)\/.*\.md$|(^|\/)[^/]*(besluiten|decisions)[^/]*\.md$/i;
-const STATUSREGEL = /^\W*status\b/i;
+const STATUSREGEL = /^\W*status\**\s*:\W*[\p{L}\p{N}]/iu;
+const STATUSKOP = /^#{1,6}\s+status\W*$/i;
 const TUSSENKOP = /^#{1,6}\s/;
 const LIJSTPUNT = /^([-*]|\d+\.)\s/;
 const TABELSCHEIDING = /^\|[\s:|-]+$/;
+const SCHEIDINGSLIJN = /^-{3,}$/;
+const CITAATTEKEN = /^(>\s?)+/;
 
-const BESTANDSVERWIJZING = /(?<![\p{L}\p{N}_./-])(?:src|tests|apps|deploy|server|frontend)\/[\p{L}\p{N}_./-]+(?::\d+(?:-\d+)?)?|[\p{L}\p{N}_./-]+\.(?:cs|tsx?|mjs|js|json|md|ya?ml|py|sh|ps1)\b(?::\d+(?:-\d+)?)?/gu;
+const BESTANDSVERWIJZING = /(?<![\p{L}\p{N}_./-])(?:(?:src|tests|apps|deploy|server|frontend|docs|scripts|tools|e2e|library|\.claude|\.github)\/[\p{L}\p{N}_./-]+|[\p{L}\p{N}_./-]+\.(?:cs|tsx?|mjs|json|md|ya?ml|py|sh|ps1)\b|[\p{L}\p{N}_./-]*\/[\p{L}\p{N}_./-]+\.js\b)(?::\d+(?:-\d+)?)?/gu;
 
 function vergelijkbareTekst(tekst) {
   return tekst.replace(BESTANDSVERWIJZING, '§').replace(/\s+/g, ' ').trim();
@@ -190,44 +193,77 @@ function tabelcellen(regel) {
   return regel.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(vergelijkbareTekst);
 }
 
-function leesBesluittekst(tekst) {
-  const blokken = [];
-  const rijen = [];
-  let blok;
-  let kolommen;
-  tekst.split('\n').forEach((ruw, plek) => {
-    const regel = ruw.trim();
-    const isRij = regel.startsWith('|');
-    if (!isRij) kolommen = undefined;
-    if (isRij) {
-      blok = undefined;
-      if (TABELSCHEIDING.test(regel)) return;
-      kolommen ??= tabelcellen(regel).map((cel) => cel.toLowerCase());
-      rijen.push({ regel: plek + 1, tekst: regel, cellen: tabelcellen(regel), kolommen });
-    } else if (regel === '') {
-      blok = undefined;
-    } else if (blok && !TUSSENKOP.test(regel) && !LIJSTPUNT.test(regel)) {
-      blok.tekst += ` ${regel}`;
-    } else {
-      blok = { regel: plek + 1, tekst: regel };
-      blokken.push(blok);
-      if (TUSSENKOP.test(regel)) blok = undefined;
-    }
+function kolomnamen(regel) {
+  const aantal = new Map();
+  return tabelcellen(regel).map((cel) => {
+    const naam = cel.toLowerCase();
+    aantal.set(naam, (aantal.get(naam) ?? 0) + 1);
+    return aantal.get(naam) === 1 ? naam : `${naam} ${aantal.get(naam)}`;
   });
-  return { blokken, rijen };
 }
 
-function isZelfdeRij(oud, nieuw) {
-  return oud.cellen.every((cel, plek) => cel === nieuw.cellen[plek] || (oud.kolommen[plek] === 'status' && Boolean(nieuw.cellen[plek])));
+function leesBlokken(regels) {
+  const blokken = [];
+  const inKoptekst = regels[0]?.tekst === '---' ? regels.findIndex(({ tekst }, plek) => plek > 0 && tekst === '---') : -1;
+  let blok;
+  let onderStatuskop = false;
+  regels.forEach(({ regel, tekst }, plek) => {
+    if (tekst === '' || tekst.startsWith('|') || SCHEIDINGSLIJN.test(tekst)) {
+      blok = undefined;
+      return;
+    }
+    const isKop = TUSSENKOP.test(tekst);
+    const isStatus = STATUSREGEL.test(tekst) || (onderStatuskop && !isKop);
+    onderStatuskop = STATUSKOP.test(tekst);
+    if (blok && !isKop && !isStatus && !LIJSTPUNT.test(tekst)) {
+      blok.tekst += ` ${tekst}`;
+      return;
+    }
+    blok = { regel, tekst, isKop, isStatus };
+    blokken.push(blok);
+    if (isKop || isStatus || plek < inKoptekst) blok = undefined;
+  });
+  return blokken.map((gelezen) => ({ ...gelezen, inhoud: gelezen.isStatus ? 'status' : vergelijkbareTekst(gelezen.tekst) }));
 }
+
+function leesRijen(regels) {
+  const rijen = [];
+  let kolommen;
+  for (const { regel, tekst } of regels) {
+    if (!tekst.startsWith('|')) kolommen = undefined;
+    else if (!TABELSCHEIDING.test(tekst)) {
+      kolommen ??= kolomnamen(tekst);
+      rijen.push({ regel, tekst, cellen: new Map(tabelcellen(tekst).map((cel, plek) => [kolommen[plek], cel])) });
+    }
+  }
+  return rijen;
+}
+
+function leesBesluittekst(tekst) {
+  const regels = tekst.split('\n').map((ruw, plek) => ({ regel: plek + 1, tekst: ruw.trim().replace(CITAATTEKEN, '') }));
+  return { blokken: leesBlokken(regels), rijen: leesRijen(regels) };
+}
+
+function zonderTegenhanger(oud, nieuw, vergelijkingen) {
+  const vrij = [...nieuw];
+  return vergelijkingen.reduce((over, isGelijk) => over.filter((item) => {
+    const plek = vrij.findIndex((kandidaat) => isGelijk(item, kandidaat));
+    if (plek >= 0) vrij.splice(plek, 1);
+    return plek < 0;
+  }), oud);
+}
+
+const isZelfdeBlok = (oud, nieuw) => oud.isKop === nieuw.isKop && oud.inhoud === nieuw.inhoud;
+const isAangevuldBlok = (oud, nieuw) => !oud.isKop && !oud.isStatus && nieuw.inhoud.startsWith(`${oud.inhoud} `);
+const isZelfdeRij = (oud, nieuw) => [...oud.cellen].every(([kolom, cel]) => cel === nieuw.cellen.get(kolom));
+const isRijMetAndereStatus = (oud, nieuw) => [...oud.cellen].every(([kolom, cel]) => cel === nieuw.cellen.get(kolom) || (kolom === 'status' && Boolean(nieuw.cellen.get(kolom))));
 
 function zoekGewijzigdeBesluittekst(oudeTekst, nieuweTekst) {
   const oud = leesBesluittekst(oudeTekst);
-  const nieuweRijen = leesBesluittekst(nieuweTekst).rijen;
-  const nieuweInhoud = vergelijkbareTekst(nieuweTekst);
+  const nieuw = leesBesluittekst(nieuweTekst);
   return [
-    ...oud.blokken.filter(({ tekst }) => !STATUSREGEL.test(tekst) && !nieuweInhoud.includes(vergelijkbareTekst(tekst))),
-    ...oud.rijen.filter((rij) => !nieuweRijen.some((nieuweRij) => isZelfdeRij(rij, nieuweRij))),
+    ...zonderTegenhanger(oud.blokken, nieuw.blokken, [isZelfdeBlok, isAangevuldBlok]),
+    ...zonderTegenhanger(oud.rijen, nieuw.rijen, [isZelfdeRij, isRijMetAndereStatus]),
   ];
 }
 

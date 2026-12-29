@@ -18,5 +18,5 @@ De bron van dit bestand is `NewData-BV/.github`. Wijzig hem daar met een PR, nie
 - Namen voluit, in het domeinwoord en de taal van de bestaande code. Eén letter alleen als loopindex.
 - Houd een functie die je schrijft of wijzigt op een cyclomatische complexiteit van hoogstens 25 en hoogstens 4 niveaus nesting.
 - Zoek eerst of een functie, type of onderdeel al bestaat, en gebruik of breid dat uit in plaats van een kopie te maken.
-- Een klasse, module of onderdeel heeft één taak. Een interface, generic of gedeelde functie komt er pas als hij nu dubbel werk weghaalt of een grens tussen onderdelen bewaakt; noemt de repo een minimum aantal gebruikers, dan geldt dat.
+- Een klasse, module of onderdeel heeft één taak. Een interface, generic of gedeelde functie komt er pas als hij nu dubbel werk weghaalt of een grens tussen onderdelen bewaakt; noemt de repo een minimum aantal gebruikers, dan mag je tot dat aantal kopiëren.
 - Bestaand commentaar haal je alleen weg in regels die je toch wijzigt.
