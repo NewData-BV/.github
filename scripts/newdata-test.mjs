@@ -174,6 +174,38 @@ export function zoekWijzigingen(repo, basis) {
   return { afsplitsing, gewijzigd: [...new Set([...gevolgd, ...nieuw])].sort() };
 }
 
+const BESLUITBESTAND = /(^|\/)(besluiten|decisions)\/.*\.md$|(^|\/)[^/]*(besluiten|decisions)[^/]*\.md$/i;
+const BESLUITREGEL = /^(#{1,6}\s|[-*]\s|\d+\.\s|\|)/;
+const MAG_WIJZIGEN = /vervangen|superseded|^\W*status\b/i;
+
+const BESTANDSVERWIJZING = /[\p{L}\p{N}_./-]+\.(?:cs|tsx?|mjs|js|json|md|ya?ml|py|sh|ps1)\b(?::\d+)?/gu;
+
+function zonderVerwijzingen(tekst) {
+  return tekst.replace(BESTANDSVERWIJZING, '§');
+}
+
+function rijsleutel(regel) {
+  return zonderVerwijzingen(regel).split('|').slice(0, 3).map((cel) => cel.trim()).join('|');
+}
+
+export function zoekVerdwenenBesluiten(repo, afsplitsing) {
+  const inBasis = paden(git(repo.wortel, ['ls-tree', '-r', '--name-only', '-z', afsplitsing])).filter((pad) => BESLUITBESTAND.test(pad) && !pad.startsWith('changelog.d/'));
+  const huidige = new Set(repo.bestanden.filter((pad) => BESLUITBESTAND.test(pad)).map(repo.lees));
+  return inBasis.flatMap((pad) => {
+    const oud = git(repo.wortel, ['show', `${afsplitsing}:${pad}`]);
+    if (!repo.bestaat.has(pad)) return huidige.has(oud) ? [] : [{ bestand: pad, regel: 1, fout: 'besluitbestand is verwijderd; een besluit blijft staan' }];
+    const nieuw = repo.lees(pad);
+    const vergelijkbaar = zonderVerwijzingen(nieuw);
+    const rijen = new Set(nieuw.split('\n').filter((regel) => regel.startsWith('|')).map(rijsleutel));
+    return oud.split('\n').flatMap((ruw, plek) => {
+      const regel = ruw.trim();
+      if (!BESLUITREGEL.test(regel) || MAG_WIJZIGEN.test(regel.replace(/^[-*]\s+/, ''))) return [];
+      const staatEr = regel.startsWith('|') ? rijen.has(rijsleutel(regel)) : vergelijkbaar.includes(zonderVerwijzingen(regel));
+      return staatEr ? [] : [{ bestand: pad, regel: plek + 1, fout: `besluit is verwijderd of herschreven zonder status vervangen: ${regel.slice(0, 80)}` }];
+    });
+  });
+}
+
 const CSHARP_TEKST = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|("{3,})[\s\S]*?\1|(?:@\$?|\$@)"(?:[^"]|"")*"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+'/g;
 const CSHARP_TYPE = /\b(?:class|struct|interface|enum|record(?:\s+(?:class|struct))?)\s+(?!where\b|class\b|struct\b)([\p{L}_][\p{L}\p{N}_]*)/u;
 const CSHARP_DEEL = new RegExp(`(?<ruimte>\\bnamespace\\s+[\\w.]+)|(?<teken>[{};])|${CSHARP_TYPE.source}`, 'gu');
@@ -1101,6 +1133,7 @@ export function hoofd(argumenten, map, meld) {
   const isGevraagd = (laag) => !lagen || lagen.includes(laag.naam);
   if (opdracht === 'controle') {
     const { fouten, aantal } = controleer(repo, configuratie, tekst);
+    fouten.push(...zoekVerdwenenBesluiten(repo, zoekWijzigingen(repo, basis ?? configuratie.basis).afsplitsing));
     fouten.forEach(({ bestand, regel, fout }) => meld(`${bestand}:${regel} ${fout}`));
     if (!fouten.length) meld(`controle: ok, ${aantal} testbestanden in ${configuratie.lagen.length} lagen`);
     return fouten.length ? 1 : 0;
@@ -1113,6 +1146,11 @@ export function hoofd(argumenten, map, meld) {
   const wijzigingen = zoekWijzigingen(repo, basis ?? configuratie.basis);
   const { gewijzigd, keuzes, meldingen } = kies(repo, configuratie, wijzigingen);
   meldingen.forEach((melding) => meld(`LET OP: ${melding}`));
+  const verdwenen = zoekVerdwenenBesluiten(repo, wijzigingen.afsplitsing);
+  if (verdwenen.length) {
+    verdwenen.forEach(({ bestand, regel, fout }) => meld(`${bestand}:${regel} ${fout}`));
+    return 1;
+  }
   const gevraagd = keuzes.filter((keuze) => isGevraagd(keuze.laag));
   if (!gevraagd.length) {
     meld(gewijzigd.length ? `geen tests geraakt door ${gewijzigd.length} gewijzigde bestanden` : 'geen tests nodig: niets gewijzigd buiten negeer');
