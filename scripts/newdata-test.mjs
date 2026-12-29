@@ -1276,7 +1276,7 @@ const COMMENTAARZOEKERS = [
   [/\.(?:xml|svg|csproj|props|targets|config|plist|slnx)$/, metPatroon(OPMAAK_DEEL)],
   [/\.(?:toml|conf)$/, metPatroon(YAML_DEEL)],
   [/\.(?:ini|service|timer)$/, metPatroon(REGEL_HEKJE_OF_PUNTKOMMA)],
-  [/(?:^|\/)(?:Dockerfile[^/]*|Caddyfile[^/]*|\.env[^/]*|\.gitignore|\.gitattributes|\.dockerignore|\.editorconfig|[^/]*\.(?:env|example))$/, metPatroon(REGEL_HEKJE)],
+  [/(?:^|\/)(?:Makefile|Dockerfile[^/]*|Caddyfile[^/]*|\.env[^/]*|\.gitignore|\.gitattributes|\.dockerignore|\.editorconfig|[^/]*\.(?:env|example))$/, metPatroon(REGEL_HEKJE)],
 ];
 
 export function zoekCommentaar(pad, tekst) {
