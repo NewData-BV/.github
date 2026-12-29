@@ -668,12 +668,14 @@ test('opdrachten, tellingen en fouten worden goed gelezen', () => {
   assert.equal(foutregels(Array.from({ length: 90 }, (_, plek) => `Failed test ${plek}`).join('\n')).length, 38);
 });
 
-test('een besluit dat verdwijnt of herschreven wordt kleurt rood, vervangen en verplaatste verwijzingen niet', () => {
+test('een besluit dat verdwijnt of herschreven wordt kleurt rood, een andere status, regelafbreking of verwijzing niet', () => {
   const besluiten = [
-    '# Keuzes', '',
-    '- Releases heten naar hun versie, zie `src/Oud.cs:12`.',
+    '# Keuzes', '', 'Status: vastgesteld', '',
+    '- Releases heten naar hun versie, zie `src/Oud.cs:12` en `src/Modules/Oud`.',
     '- Status vervangen: oude keuze.', '',
-    '| Nr | Titel | Status |', '| 0001 | Razor | Vastgesteld |', '',
+    '## Besluit', 'Wij slaan elk bestand op in de eigen database,', 'want dat vervangen we later.', '',
+    '| Nr | Titel | Status |', '| --- | --- | --- |', '| 0001 | Razor | Vastgesteld |', '',
+    '| # | Decision | Choice |', '|---|---|---|', '| Q2 | Identity | **Eigen aanbieder** |', '',
   ].join('\n');
   const uitslag = (nieuw) => metRepo({
     configuratie: { basis: 'main', lagen: [{ naam: 'unit', soort: 'node', bestanden: ['*.test.mjs'] }] },
@@ -683,11 +685,22 @@ test('een besluit dat verdwijnt of herschreven wordt kleurt rood, vervangen en v
     else wijzig({ 'docs/plans/keuzes-decisions.md': nieuw });
     return run(['controle']);
   });
-  const goed = besluiten.replace('src/Oud.cs:12', 'src/Nieuw.cs').replace('- Status vervangen: oude keuze.\n', '').replace('Vastgesteld', 'Vervangen door 0002');
+  const goed = besluiten.replace('src/Oud.cs:12', 'src/Nieuw.cs').replace('src/Modules/Oud', 'src/Modules/Nieuw/Map')
+    .replace('- Status vervangen: oude keuze.\n', '').replace('Status: vastgesteld', 'Status: vervangen door 0002')
+    .replace('| Vastgesteld |', '| Vervangen door 0002 |').replace('database,\nwant', 'database, want') + '\nEen nieuwe alinea.\n';
   assert.equal(uitslag(goed).code, 0, uitslag(goed).uit);
-  for (const fout of [undefined, besluiten.replace('hun versie', 'hun onderwerp'), besluiten.replace('| 0001 | Razor | Vastgesteld |\n', '')]) {
-    const { code, uit } = uitslag(fout);
-    assert.equal(code, 1, uit);
-    assert.match(uit, /docs\/plans\/keuzes-decisions\.md:\d+ besluit/);
+  const fouten = {
+    'bestand weg': undefined,
+    'punt herschreven': besluiten.replace('hun versie', 'hun onderwerp'),
+    'alinea herschreven': besluiten.replace('eigen database', 'cloud'),
+    'tweede regel van een alinea weg': besluiten.replace('want dat vervangen we later.\n', ''),
+    'rij weg': besluiten.replace('| 0001 | Razor | Vastgesteld |\n', ''),
+    'derde kolom herschreven': besluiten.replace('Eigen aanbieder', 'HERSCHREVEN'),
+    'status leeggemaakt': besluiten.replace('| Vastgesteld |', '|  |'),
+  };
+  for (const [soort, tekst] of Object.entries(fouten)) {
+    const { code, uit } = uitslag(tekst);
+    assert.equal(code, 1, `${soort}: ${uit}`);
+    assert.match(uit, /docs\/plans\/keuzes-decisions\.md:\d+ besluit/, soort);
   }
 });

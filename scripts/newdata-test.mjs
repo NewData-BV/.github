@@ -175,17 +175,60 @@ export function zoekWijzigingen(repo, basis) {
 }
 
 const BESLUITBESTAND = /(^|\/)(besluiten|decisions)\/.*\.md$|(^|\/)[^/]*(besluiten|decisions)[^/]*\.md$/i;
-const BESLUITREGEL = /^(#{1,6}\s|[-*]\s|\d+\.\s|\|)/;
-const MAG_WIJZIGEN = /vervangen|superseded|^\W*status\b/i;
+const STATUSREGEL = /^\W*status\b/i;
+const TUSSENKOP = /^#{1,6}\s/;
+const LIJSTPUNT = /^([-*]|\d+\.)\s/;
+const TABELSCHEIDING = /^\|[\s:|-]+$/;
 
-const BESTANDSVERWIJZING = /[\p{L}\p{N}_./-]+\.(?:cs|tsx?|mjs|js|json|md|ya?ml|py|sh|ps1)\b(?::\d+)?/gu;
+const BESTANDSVERWIJZING = /(?<![\p{L}\p{N}_./-])(?:src|tests|apps|deploy|server|frontend)\/[\p{L}\p{N}_./-]+(?::\d+(?:-\d+)?)?|[\p{L}\p{N}_./-]+\.(?:cs|tsx?|mjs|js|json|md|ya?ml|py|sh|ps1)\b(?::\d+(?:-\d+)?)?/gu;
 
-function zonderVerwijzingen(tekst) {
-  return tekst.replace(BESTANDSVERWIJZING, '§');
+function vergelijkbareTekst(tekst) {
+  return tekst.replace(BESTANDSVERWIJZING, '§').replace(/\s+/g, ' ').trim();
 }
 
-function rijsleutel(regel) {
-  return zonderVerwijzingen(regel).split('|').slice(0, 3).map((cel) => cel.trim()).join('|');
+function tabelcellen(regel) {
+  return regel.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(vergelijkbareTekst);
+}
+
+function leesBesluittekst(tekst) {
+  const blokken = [];
+  const rijen = [];
+  let blok;
+  let kolommen;
+  tekst.split('\n').forEach((ruw, plek) => {
+    const regel = ruw.trim();
+    const isRij = regel.startsWith('|');
+    if (!isRij) kolommen = undefined;
+    if (isRij) {
+      blok = undefined;
+      if (TABELSCHEIDING.test(regel)) return;
+      kolommen ??= tabelcellen(regel).map((cel) => cel.toLowerCase());
+      rijen.push({ regel: plek + 1, tekst: regel, cellen: tabelcellen(regel), kolommen });
+    } else if (regel === '') {
+      blok = undefined;
+    } else if (blok && !TUSSENKOP.test(regel) && !LIJSTPUNT.test(regel)) {
+      blok.tekst += ` ${regel}`;
+    } else {
+      blok = { regel: plek + 1, tekst: regel };
+      blokken.push(blok);
+      if (TUSSENKOP.test(regel)) blok = undefined;
+    }
+  });
+  return { blokken, rijen };
+}
+
+function isZelfdeRij(oud, nieuw) {
+  return oud.cellen.every((cel, plek) => cel === nieuw.cellen[plek] || (oud.kolommen[plek] === 'status' && Boolean(nieuw.cellen[plek])));
+}
+
+function zoekGewijzigdeBesluittekst(oudeTekst, nieuweTekst) {
+  const oud = leesBesluittekst(oudeTekst);
+  const nieuweRijen = leesBesluittekst(nieuweTekst).rijen;
+  const nieuweInhoud = vergelijkbareTekst(nieuweTekst);
+  return [
+    ...oud.blokken.filter(({ tekst }) => !STATUSREGEL.test(tekst) && !nieuweInhoud.includes(vergelijkbareTekst(tekst))),
+    ...oud.rijen.filter((rij) => !nieuweRijen.some((nieuweRij) => isZelfdeRij(rij, nieuweRij))),
+  ];
 }
 
 export function zoekVerdwenenBesluiten(repo, afsplitsing) {
@@ -193,16 +236,10 @@ export function zoekVerdwenenBesluiten(repo, afsplitsing) {
   const huidige = new Set(repo.bestanden.filter((pad) => BESLUITBESTAND.test(pad)).map(repo.lees));
   return inBasis.flatMap((pad) => {
     const oud = git(repo.wortel, ['show', `${afsplitsing}:${pad}`]);
-    if (!repo.bestaat.has(pad)) return huidige.has(oud) ? [] : [{ bestand: pad, regel: 1, fout: 'besluitbestand is verwijderd; een besluit blijft staan' }];
-    const nieuw = repo.lees(pad);
-    const vergelijkbaar = zonderVerwijzingen(nieuw);
-    const rijen = new Set(nieuw.split('\n').filter((regel) => regel.startsWith('|')).map(rijsleutel));
-    return oud.split('\n').flatMap((ruw, plek) => {
-      const regel = ruw.trim();
-      if (!BESLUITREGEL.test(regel) || MAG_WIJZIGEN.test(regel.replace(/^[-*]\s+/, ''))) return [];
-      const staatEr = regel.startsWith('|') ? rijen.has(rijsleutel(regel)) : vergelijkbaar.includes(zonderVerwijzingen(regel));
-      return staatEr ? [] : [{ bestand: pad, regel: plek + 1, fout: `besluit is verwijderd of herschreven zonder status vervangen: ${regel.slice(0, 80)}` }];
-    });
+    if (huidige.has(oud)) return [];
+    if (!repo.bestaat.has(pad)) return [{ bestand: pad, regel: 1, fout: 'besluitbestand is verwijderd; een besluit blijft staan' }];
+    return zoekGewijzigdeBesluittekst(oud, repo.lees(pad))
+      .map(({ regel, tekst }) => ({ bestand: pad, regel, fout: `besluit is verwijderd of herschreven; laat de tekst staan en zet de status op vervangen: ${tekst.slice(0, 80)}` }));
   });
 }
 
