@@ -1186,6 +1186,7 @@ const TOEGESTAAN_COMMENTAAR = [
   /^\/\/\/\s*<(?:reference|auto-generated)|@vite-ignore|webpack[A-Z]\w*:|[#@]__(?:PURE|NO_SIDE_EFFECTS)__|[#@] source(?:Mapping)?URL=|^\/\*\*\s*@type\s*\{/,
   /^#\s*(?:(?:syntax|escape)=|yaml-language-server:|renovate:|-\*-.*coding)|^#requires\b|^#\s*v\d[\w.-]*\s*$/i,
   /^<!--\s*Generator:/,
+  /^\/\*\s*lang=|^#\s*impeccable-/,
 ];
 
 const CSS_DEEL = /"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|url\(\s*[^'"\s)][^)]*\)|(?<commentaar>\/\*[\s\S]*?\*\/)/g;
