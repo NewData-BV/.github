@@ -5,7 +5,7 @@ De bron van dit bestand is `NewData-BV/.github`. Wijzig hem daar met een PR, nie
 - Lees voor je een branch, worktree, commit, PR of issue maakt de afspraken met `curl -fsSL https://raw.githubusercontent.com/NewData-BV/.github/HEAD/CONTRIBUTING.md` en volg ze.
 - Een waarde staat op één plek; elders lees je hem of leid je hem af. Welke plek staat onder "Eén plek per waarde" in die afspraken.
 - Zoek voor je iets verwijdert, samenvoegt of hernoemt met `rg -i` op naam en onderwerp in de besluiten, specs en open issues van de repo. Noemen die het of twijfel je, dan blijft het staan.
-- Een besluit verwijder of herschrijf je niet. Leg een andere keuze vast waar de repo keuzes bewaart, met het besluit dat zij vervangt; mag de status van het oude daar wijzigen, zet die op vervangen.
+- Een besluit verwijder of herschrijf je niet. Leg een andere keuze vast waar de repo keuzes bewaart, met het besluit dat zij vervangt; mag de status van het oude daar wijzigen, zet die op vervangen. `node scripts/newdata-test.mjs` keurt een verdwenen besluit af; draai hem ook als je alleen een besluitbestand wijzigt.
 - Zet nieuwe code en bestanden waar `CLAUDE.md`, `.claude/rules/` of de docs van de repo het zeggen, anders bij hetzelfde onderwerp, met de naamvorm van die map.
 - README en docs volgen "README en docs" in die afspraken.
 
