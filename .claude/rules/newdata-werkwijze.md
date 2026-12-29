@@ -5,6 +5,9 @@ De bron van dit bestand is `NewData-BV/.github`. Wijzig hem daar met een PR, nie
 - Lees voor je een branch, worktree, commit, PR of issue maakt de afspraken met `curl -fsSL https://raw.githubusercontent.com/NewData-BV/.github/HEAD/CONTRIBUTING.md` en volg ze.
 - Een waarde staat op één plek; elders lees je hem of leid je hem af. Welke plek staat onder "Eén plek per waarde" in die afspraken.
 - Zoek voor je iets verwijdert, samenvoegt of hernoemt met `rg -i` op naam en onderwerp in de besluiten, specs en open issues van de repo. Noemen die het of twijfel je, dan blijft het staan.
+- Een besluit verwijder of herschrijf je niet. Leg een andere keuze vast waar de repo keuzes bewaart, met het besluit dat zij vervangt; mag de status van het oude daar wijzigen, zet die op vervangen.
+- Zet nieuwe code en bestanden waar `CLAUDE.md`, `.claude/rules/` of de docs van de repo het zeggen, anders bij hetzelfde onderwerp, met de naamvorm van die map.
+- README en docs volgen "README en docs" in die afspraken.
 
 ## Code
 
@@ -13,4 +16,5 @@ De bron van dit bestand is `NewData-BV/.github`. Wijzig hem daar met een PR, nie
 - Controleer invoer van buiten (bestand, API, formulier, database van een ander) één keer, bij het inlezen. Wat niet klopt of niet te lezen is, geeft een fout die de waarde noemt, nooit stil `NaN`, `null`, 0 of leeg. Daarna vertrouwt de code het type en controleert niet opnieuw.
 - Zit dezelfde fout ook op een andere plek, herstel hem daar in dezelfde wijziging. Een ander probleem meld je alleen.
 - Namen voluit, in het domeinwoord en de taal van de bestaande code. Eén letter alleen als loopindex.
+- Houd een functie die je schrijft of wijzigt op een cyclomatische complexiteit van hoogstens 25.
 - Bestaand commentaar haal je alleen weg in regels die je toch wijzigt.
