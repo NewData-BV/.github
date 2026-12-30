@@ -52,10 +52,46 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 
 ## Release en CI
 - Een release is alleen een tag op de nieuwste standaardbranch, gezet door `.github/workflows/versie.yml` uit deze repo. Er gaat geen versiecommit naar de standaardbranch en er is geen releasebranch of bot. De versie volgt uit de Conventional Commits sinds de vorige tag; alleen `docs`, `chore`, `ci` of `test` geeft geen versie.
-- CI draait alleen op een PR die klaar staat: elke job heeft `if: github.event.pull_request.draft == false`, met `cancel-in-progress` per PR.
+- CI draait alleen op een PR die klaar staat: elke job heeft `if: github.event.pull_request.draft == false`, met `cancel-in-progress` per PR. In `regels.yml` komt `vars.CI_OVERSLAAN != 'true' &&` vóór die voorwaarde.
 - Er draait geen CI op een push naar de standaardbranch. De gedeelde versiestap zet alleen een tag en test niet; de tests draaien op de PR en in de nachtronde.
 - `.claude/settings.json` zet de attributie uit: `"attribution": {"commit": "", "pr": "", "sessionUrl": false}`.
 - Controle voor alle repos: `node scripts/repo-controle.mjs --org NewData-BV` in deze repo; per repo staat er `ok` of de fout met bestand en regel.
+
+## Eén plek per waarde
+| Soort waarde | Enige plek |
+| --- | --- |
+| Geheim, adres of verschil per omgeving | Omgevingsvariabele, één keer ingelezen in een getypt optieobject. Bestaande namen blijven |
+| Door een beheerder te wijzigen | De bestaande instellingen in de app, met de standaardwaarde bij de module die hem bezit |
+| Vaste bedrijfsregel, zoals een termijn | Constante met een naam in het domeinwoord, in het domein van de module |
+| Status, soort of code die de API kent | Enum in de backend; de frontend gebruikt het type uit het API-contract |
+| Waarde die de server kent en het scherm toont | Uit het API-antwoord, niet nagebouwd |
+| Tijdzone | Eén constante per taal per repo |
+| Kleur, maat, afstand | Bestaande CSS-tokens |
+| Pakketversie | Het versiebestand van de pakketbeheerder of het Dockerfile |
+| Prijs, telefoon, feit op de website | Eén gegevensbestand met de feiten |
+| Poort voor lokaal werk | Eén bestand per repo dat scripts en configuratie lezen |
+
+Voeg alleen samen wat hetzelfde betekent, en verander daarbij de waarde niet. Een waarde die één keer voorkomt en geen bedrijfsregel, adres of geheim is, blijft waar hij staat.
+
+## Werken op elk apparaat
+| | Regel | Zwakke laptop (8 GB) | Sterke laptop (15 kernen, 24 GB) | Cloudsessie (4 vCPU, 16 GB) |
+| --- | --- | --- | --- | --- |
+| Bouwers tegelijk | kleinste van kernen / 4 en geheugen in GB / 8, naar beneden afgerond, 1 tot 4 | 1 | 3 | 1 |
+| Delen van de integratietests | kleinste van Docker-CPU's / 1,5 (naar beneden) en Docker-geheugen in GB (afgerond), 1 tot 4 | 1 | 4 | 2 |
+
+- Draai per machine hoogstens één ronde integratietests tegelijk.
+- Is je machine te zwak, doe dezelfde taak dan in een cloudsessie op dezelfde branch. Wijs het issue eerst aan jezelf toe; twee sessies werken niet aan hetzelfde issue.
+- Werken `gh pr` en `gh issue` niet in een cloudsessie, gebruik dan `gh api repos/NewData-BV/<repo>/pulls` en `/issues`.
+
+## README en docs
+Elke repo heeft dezelfde opbouw, zodat je overal weet waar je kijkt.
+
+- `README.md` heeft bovenaan de naam, één zin over wat het is en links. Daarna deze koppen, in deze volgorde: `## Snel starten`, `## Dagelijks gebruik`, `## Techniek` (mag weg), `## Documentatie`, `## Bijdragen`.
+- De README bevat alleen wat je nodig hebt om te beginnen. Langere uitleg staat in `docs/`.
+- `docs/README.md` noemt alle documenten onder `Leren` (een eerste kennismaking), `Handleidingen` (stappen voor één taak), `Naslag` (feiten om op te zoeken) en `Achtergrond` (waarom iets zo is). Een lege groep laat je weg.
+- Een verwijzing naar een bestand is een link. Een opdracht, poort of versie controleer je in de code voor je hem opschrijft.
+- `scripts/repo-controle.mjs` controleert of beide bestanden er zijn en of de koppen kloppen.
+- De opbouw volgt [Standard Readme](https://github.com/RichardLitt/standard-readme/blob/main/spec.md) en [Diátaxis](https://diataxis.fr/).
 
 ## Testen
 - Wanneer je test, welke test je schrijft en hoe: `.claude/rules/newdata-testen.md`. Andere algemene testregels zijn er niet.
@@ -64,5 +100,6 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 ## Regels voor Claude Code
 - De regels die in elke repo gelden, staan in `.claude/rules/newdata-*.md` in deze repo. Elke repo heeft er een exacte kopie van, zodat Claude Code ze vanzelf laadt.
 - `scripts/newdata-test.mjs` en `.claude/skills/newdata-stresstest/SKILL.md` zijn net zo gedeeld: de bron staat hier, elke repo heeft een exacte kopie.
+- `scripts/cloud-voorbereiden.sh` is ook gedeeld: elke .NET-repo heeft een exacte kopie, andere repos niet.
 - Wijzig een gedeeld bestand alleen hier. De check `regels` op een PR in een andere repo meldt daarna wat afwijkt, met het commando dat de nieuwe versie ophaalt.
 - Een nieuwe repo krijgt die bestanden en `.github/workflows/regels.yml` uit een andere repo, en een eigen `newdata-test.json`.

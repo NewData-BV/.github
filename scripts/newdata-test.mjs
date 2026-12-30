@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +24,7 @@ const SOORTEN = {
 };
 const LIJSTEN = new Set(['bestanden', 'altijd', 'bouwvlaggen', 'als']);
 const BEKENDE_SOORTEN = ['alleen', 'overgeslagen', 'vasteWachttijd', 'tijdmeting', 'broncode'];
+const COMMENTAAR = 'commentaar';
 
 const JS_BESTAND = /\.[cm]?[jt]sx?$/;
 const JS_TEST = /\.(?:test\.(?:mjs|js|ts|tsx)|spec\.(?:ts|tsx|js))$/;
@@ -112,10 +113,11 @@ export function leesConfiguratie(tekst) {
   } catch (fout) {
     throw new Instelfout(`${CONFIGURATIE} is geen geldige JSON: ${fout.message}`);
   }
-  toetsVelden(CONFIGURATIE, configuratie, ['basis', 'lagen'], ['negeer', 'centraal', 'bekend']);
-  const { basis, lagen, negeer = [], centraal = [], bekend = {} } = configuratie;
+  toetsVelden(CONFIGURATIE, configuratie, ['basis', 'lagen'], ['negeer', 'centraal', 'bekend', 'commentaarNegeer']);
+  const { basis, lagen, negeer = [], centraal = [], bekend = {}, commentaarNegeer = [] } = configuratie;
   if (typeof basis !== 'string' || basis === '') throw new Instelfout('basis moet tekst zijn');
   if (!isLijst(negeer)) throw new Instelfout('negeer moet een lijst met tekst zijn');
+  if (!isLijst(commentaarNegeer)) throw new Instelfout('commentaarNegeer moet een lijst met tekst zijn');
   if (!Array.isArray(lagen)) throw new Instelfout('lagen moet een lijst zijn');
   lagen.forEach(toetsLaag);
   const namen = lagen.map((laag) => laag.naam);
@@ -130,12 +132,12 @@ export function leesConfiguratie(tekst) {
   }
   if (!isTabel(bekend)) throw new Instelfout('bekend moet een object zijn');
   for (const [pad, aantallen] of Object.entries(bekend)) {
-    toetsVelden(`bekend ${pad}`, aantallen, [], BEKENDE_SOORTEN);
+    toetsVelden(`bekend ${pad}`, aantallen, [], [...BEKENDE_SOORTEN, COMMENTAAR]);
     if (!Object.values(aantallen).every((aantal) => Number.isInteger(aantal) && aantal >= 0)) throw new Instelfout(`bekend ${pad}: een aantal moet een geheel getal zijn`);
   }
-  const globs = [negeer, ...centraal.map((regel) => regel.als), ...lagen.flatMap((laag) => [laag.bestanden, laag.als, laag.altijd, Object.keys(laag.schermen ?? {})])];
+  const globs = [negeer, commentaarNegeer, ...centraal.map((regel) => regel.als), ...lagen.flatMap((laag) => [laag.bestanden, laag.als, laag.altijd, Object.keys(laag.schermen ?? {})])];
   globs.forEach((lijst) => past('', lijst));
-  return { basis, lagen, negeer, centraal, bekend };
+  return { basis, lagen, negeer, centraal, bekend, commentaarNegeer };
 }
 
 function git(wortel, argumenten, { magMislukken = false } = {}) {
@@ -172,6 +174,112 @@ export function zoekWijzigingen(repo, basis) {
   const gevolgd = paden(git(repo.wortel, ['diff', '--name-only', '--no-renames', '-z', afsplitsing]));
   const nieuw = paden(git(repo.wortel, ['ls-files', '-o', '--exclude-standard', '-z']));
   return { afsplitsing, gewijzigd: [...new Set([...gevolgd, ...nieuw])].sort() };
+}
+
+const BESLUITBESTAND = /(^|\/)(besluiten|decisions)\/.*\.md$|(^|\/)[^/]*(besluiten|decisions)[^/]*\.md$/i;
+const STATUSREGEL = /^\W*status\**\s*:\W*[\p{L}\p{N}]/iu;
+const STATUSKOP = /^#{1,6}\s+status\W*$/i;
+const TUSSENKOP = /^#{1,6}\s/;
+const LIJSTPUNT = /^([-*+]|\d+\.)\s/;
+const TABELSCHEIDING = /^\|[\s:|-]+$/;
+const SCHEIDINGSLIJN = /^-{3,}$/;
+const CITAATTEKEN = /^(>\s?)+/;
+
+const BESTANDSVERWIJZING = /(?<![\p{L}\p{N}_./-])(?:(?:src|tests|apps|deploy|docs|scripts|tools|e2e|library|\.claude|\.github)\/[\p{L}\p{N}_./-]+|[\p{L}\p{N}_./-]+\.(?:cs|tsx?|mjs|json|md|ya?ml|py|sh|ps1)\b|[\p{L}\p{N}_./-]*\/[\p{L}\p{N}_./-]+\.js\b)(?::\d+(?:-\d+)?)?/gu;
+
+function vergelijkbareTekst(tekst) {
+  return tekst.replace(BESTANDSVERWIJZING, '§').replace(/\s+/g, ' ').trim();
+}
+
+function tabelcellen(regel) {
+  return regel.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(vergelijkbareTekst);
+}
+
+function kolomnamen(regel) {
+  const aantal = new Map();
+  return tabelcellen(regel).map((cel) => {
+    const naam = cel.toLowerCase().replaceAll('*', '');
+    aantal.set(naam, (aantal.get(naam) ?? 0) + 1);
+    return aantal.get(naam) === 1 ? naam : `${naam} ${aantal.get(naam)}`;
+  });
+}
+
+function leesBlokken(regels) {
+  const blokken = [];
+  const inKoptekst = regels[0]?.tekst === '---' ? regels.findIndex(({ tekst }, plek) => plek > 0 && tekst === '---') : -1;
+  let blok;
+  let onderStatuskop = false;
+  regels.forEach(({ regel, tekst }, plek) => {
+    if (tekst === '' || tekst.startsWith('|') || SCHEIDINGSLIJN.test(tekst)) {
+      blok = undefined;
+      if (tekst !== '') onderStatuskop = false;
+      return;
+    }
+    const isKop = TUSSENKOP.test(tekst);
+    const isStatus = STATUSREGEL.test(tekst) || (onderStatuskop && !isKop);
+    onderStatuskop = STATUSKOP.test(tekst);
+    if (blok && !isKop && !isStatus && !LIJSTPUNT.test(tekst)) {
+      blok.tekst += ` ${tekst}`;
+      return;
+    }
+    blok = { regel, tekst, isKop, isStatus };
+    blokken.push(blok);
+    if (isKop || isStatus || plek < inKoptekst) blok = undefined;
+  });
+  return blokken.map((gelezen) => ({ ...gelezen, inhoud: gelezen.isStatus ? 'status' : vergelijkbareTekst(gelezen.tekst) }));
+}
+
+function leesRijen(regels) {
+  const rijen = [];
+  let kolommen;
+  for (const { regel, tekst } of regels) {
+    if (!tekst.startsWith('|')) kolommen = undefined;
+    else if (!TABELSCHEIDING.test(tekst)) {
+      kolommen ??= kolomnamen(tekst);
+      rijen.push({ regel, tekst, cellen: new Map(tabelcellen(tekst).map((cel, plek) => [kolommen[plek], cel])) });
+    }
+  }
+  return rijen;
+}
+
+function leesBesluittekst(tekst) {
+  const regels = tekst.split('\n').map((ruw, plek) => ({ regel: plek + 1, tekst: ruw.trim().replace(CITAATTEKEN, '') }));
+  return { blokken: leesBlokken(regels), rijen: leesRijen(regels) };
+}
+
+function zonderTegenhanger(oud, nieuw, vergelijkingen) {
+  const vrij = [...nieuw];
+  return vergelijkingen.reduce((over, isGelijk) => over.filter((item) => {
+    const plek = vrij.findIndex((kandidaat) => isGelijk(item, kandidaat));
+    if (plek >= 0) vrij.splice(plek, 1);
+    return plek < 0;
+  }), oud);
+}
+
+const isZelfdeBlok = (oud, nieuw) => oud.isKop === nieuw.isKop && oud.inhoud === nieuw.inhoud;
+const isAangevuldBlok = (oud, nieuw) => !oud.isKop && !oud.isStatus && nieuw.inhoud.startsWith(`${oud.inhoud} `);
+const isZelfdeRij = (oud, nieuw) => [...oud.cellen].every(([kolom, cel]) => cel === nieuw.cellen.get(kolom));
+const isRijMetAndereStatus = (oud, nieuw) => [...oud.cellen].every(([kolom, cel]) => cel === nieuw.cellen.get(kolom) || (kolom === 'status' && Boolean(nieuw.cellen.get(kolom))));
+
+function zoekGewijzigdeBesluittekst(oudeTekst, nieuweTekst) {
+  const oud = leesBesluittekst(oudeTekst);
+  const nieuw = leesBesluittekst(nieuweTekst);
+  return [
+    ...zonderTegenhanger(oud.blokken, nieuw.blokken, [isZelfdeBlok, isAangevuldBlok]),
+    ...zonderTegenhanger(oud.rijen, nieuw.rijen, [isZelfdeRij, isRijMetAndereStatus]),
+  ];
+}
+
+export function zoekVerdwenenBesluiten(repo, afsplitsing) {
+  const inBasis = paden(git(repo.wortel, ['ls-tree', '-r', '--name-only', '-z', afsplitsing])).filter((pad) => BESLUITBESTAND.test(pad) && !pad.startsWith('changelog.d/'));
+  const huidige = new Set(repo.bestanden.filter((pad) => BESLUITBESTAND.test(pad)).map(repo.lees));
+  return inBasis.flatMap((pad) => {
+    const oud = git(repo.wortel, ['show', `${afsplitsing}:${pad}`]);
+    if (huidige.has(oud)) return [];
+    if (!repo.bestaat.has(pad)) return [{ bestand: pad, regel: 1, fout: 'besluitbestand is verwijderd; een besluit blijft staan' }];
+    return zoekGewijzigdeBesluittekst(oud, repo.lees(pad))
+      .map(({ regel, tekst }) => ({ bestand: pad, regel, fout: `besluit is verwijderd of herschreven; laat de tekst staan en zet de status op vervangen: ${tekst.slice(0, 80)}` }));
+  });
 }
 
 const CSHARP_TEKST = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|("{3,})[\s\S]*?\1|(?:@\$?|\$@)"(?:[^"]|"")*"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+'/g;
@@ -605,6 +713,7 @@ function draai(repo, keuzes, { isGeraakt, afsplitsing, meld }) {
     if (fout) meldRood(laag.naam, `${fout}, ${aantal}, ${uitslag.seconden} s`, uitslag.tekst, log);
     else meld(`${laag.naam}: ${aantal}, ${uitslag.seconden} s`);
   });
+  if (!isRood) rmSync(map, { recursive: true, force: true });
   return isRood ? 1 : 0;
 }
 
@@ -765,7 +874,8 @@ const JS_COMMENTAAR = /\/\/[^\n]*|\/\*[\s\S]*?\*\//y;
 const JS_TEKST = /(['"])(?:\\[\s\S]|(?!\1)[^\\\n])*\1/y;
 const JS_REGEX = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*/y;
 const JS_SJABLOON = /(?:\\[\s\S]|\$(?!\{)|[^\\`$])*/y;
-const VOOR_REGEX = /(?:^|[(,=:[!&|?{;]|=>|\breturn)\s*$/;
+const VOOR_REGEX = /(?:^|[(,=:[&|?{;]|(?<![\w$)\]])!|=>|\breturn)\s*$/;
+const WOORD_VOOR_TEKST = /(?<!\b(?:return|typeof|case|in|of|from|import|else|default|yield|await))(?<=\p{L})$/u;
 const PY_TEKST = /#[^\n]*|("""|''')(?:\\[\s\S]|(?!\1)[\s\S])*\1|(['"])(?:\\[\s\S]|(?!\2)[^\\\n])*\2/g;
 
 function wis(stuk) {
@@ -776,7 +886,7 @@ function wisBinnenin(stuk) {
   return stuk[0] + wis(stuk.slice(1, -1)) + stuk.at(-1);
 }
 
-function zonderJsTekst(tekst) {
+function zonderJsTekst(tekst, meldCommentaar) {
   let uit = '';
   const accolades = [];
   const lees = (patroon) => {
@@ -795,9 +905,11 @@ function zonderJsTekst(tekst) {
     const teken = tekst[uit.length];
     const commentaar = teken === '/' ? lees(JS_COMMENTAAR) : undefined;
     const regex = teken === '/' && !commentaar && VOOR_REGEX.test(uit.slice(-20)) ? lees(JS_REGEX) : undefined;
-    const letterlijk = teken === '"' || teken === "'" ? lees(JS_TEKST) : undefined;
-    if (commentaar) uit += wis(commentaar);
-    else if (regex ?? letterlijk) uit += wisBinnenin(regex ?? letterlijk);
+    const letterlijk = (teken === '"' || teken === "'") && !WOORD_VOOR_TEKST.test(uit.slice(-12)) ? lees(JS_TEKST) : undefined;
+    if (commentaar) {
+      meldCommentaar?.(uit.length, commentaar);
+      uit += wis(commentaar);
+    } else if (regex ?? letterlijk) uit += wisBinnenin(regex ?? letterlijk);
     else {
       uit += teken;
       if (teken === '`') leesSjabloon();
@@ -1058,8 +1170,144 @@ export function controleer(repo, configuratie, tekst) {
       if (regels.length < bekend) fouten.push({ bestand: CONFIGURATIE, regel: regelInConfiguratie(tekst, pad), fout: `bekend ${pad}: verlaag ${soort} van ${bekend} naar ${regels.length}` });
     }
   }
-  for (const pad of Object.keys(configuratie.bekend)) if (!bekeken.includes(pad)) fouten.push({ bestand: CONFIGURATIE, regel: regelInConfiguratie(tekst, pad), fout: `bekend noemt ${pad}, maar dat is geen testbestand; haal de regel weg` });
+  const metTestsoort = Object.keys(configuratie.bekend).filter((pad) => BEKENDE_SOORTEN.some((soort) => configuratie.bekend[pad][soort] !== undefined));
+  for (const pad of metTestsoort) if (!bekeken.includes(pad)) fouten.push({ bestand: CONFIGURATIE, regel: regelInConfiguratie(tekst, pad), fout: `bekend noemt ${pad}, maar dat is geen testbestand; haal de regel weg` });
   return { fouten, aantal: tests.size };
+}
+
+const GEEN_EIGEN_CODE = ['**/vendor/**', '**/node_modules/**', '**/{Migrations,migrations,fixtures}/**', '**/*.{Designer,g}.cs', '**/*.min.{js,css}'];
+const GEGENEREERD = /<auto-generated|@generated|\bDO NOT EDIT\b/;
+const BESTAND_MET_API = /\.(?:[cm]?[jt]sx?|cs)$/;
+const API_DOCUMENTATIE = /^\/\*\*[^\n]*\n/;
+const ACTIEPIN = /\buses:\s*\S+@[0-9a-f]{40}\s*$/;
+const TOEGESTAAN_COMMENTAAR = [
+  /https?:\/\/\S/,
+  /SPDX-License-Identifier|\bcopyright\b|@license|@preserve|^\/\*!/i,
+  /eslint-(?:disable|enable)|stylelint-(?:disable|enable)|prettier-ignore|@ts-(?:expect-error|ignore|nocheck|check)|\bnoqa\b|type:\s*ignore|pylint:|\bshellcheck\s+(?:disable|source|shell|enable)=|\bhadolint\s+(?:ignore|shell|global)\b|\bzizmor:\s*ignore\[|\btrivy:ignore\b|\bgitleaks:allow\b|(?:istanbul|c8) ignore|ReSharper (?:disable|restore)/,
+  /^\/\/\/\s*<(?:reference|auto-generated)|@vite-ignore|webpack[A-Z]\w*:|[#@]__(?:PURE|NO_SIDE_EFFECTS)__|[#@] source(?:Mapping)?URL=|^\/\*\*\s*@type\s*\{/,
+  /^#\s*(?:(?:syntax|escape)=|yaml-language-server:|renovate:|-\*-.*coding)|^#requires\b|^#\s*v\d[\w.-]*\s*$/i,
+  /^<!--\s*Generator:/,
+  /^\/\*\s*lang=|^#\s*impeccable-/,
+];
+
+const CSS_DEEL = /"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|url\(\s*[^'"\s)][^)]*\)|(?<commentaar>\/\*[\s\S]*?\*\/)/g;
+const SCSS_DEEL = /"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|url\(\s*[^'"\s)][^)]*\)|(?<commentaar>\/\*[\s\S]*?\*\/|\/\/[^\n]*)/g;
+const SQL_DEEL = /'(?:''|[^'])*'|"[^"]*"|(\$\w*\$)[\s\S]*?\1|(?<commentaar>--[^\n]*|\/\*[\s\S]*?\*\/)/g;
+const SHELL_TEKST = String.raw`"(?:\\[\s\S]|[^"\\])*"`;
+const SHELL_HAAKJES = String.raw`\((?:\\[\s\S]|'[^']*'|${SHELL_TEKST}|[^()"'\\])*\)`;
+const SHELL_OPDRACHT = String.raw`\$\((?:\\[\s\S]|'[^']*'|${SHELL_TEKST}|${SHELL_HAAKJES}|[^()"'\\])*\)`;
+const SHELL_TEKST_MET_OPDRACHT = String.raw`"(?:\\[\s\S]|${SHELL_OPDRACHT}|\$(?!\()|[^"\\$])*"`;
+const SHELL_HEREDOC = String.raw`<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1[^\n]*\n(?:[\s\S]*?\n)??[ \t]*\2(?![\w-])`;
+const SHELL_DEEL = new RegExp(String.raw`\\[\s\S]|'[^']*'|${SHELL_TEKST_MET_OPDRACHT}|${SHELL_TEKST}|${SHELL_HEREDOC}|(?<=^|[\s;&|()])(?<commentaar>#[^\n]*)`, 'gm');
+const POWERSHELL_DEEL = /@"\r?\n[\s\S]*?\n"@|@'\r?\n[\s\S]*?\n'@|'(?:''|[^'])*'|"(?:`[\s\S]|""|[^"`])*"|`[\s\S]|(?<commentaar><#[\s\S]*?#>|#[^\n]*)/g;
+const YAML_DEEL = /(?<=^|[\s[{,:])(?:'(?:''|[^'])*'|"(?:\\.|[^"\\])*")|(?<=^|\s)(?<commentaar>#.*)/g;
+const OPMAAK_DEEL = /(?<commentaar><!--[\s\S]*?-->)/g;
+const REGEL_HEKJE = /^[ \t]*(?<commentaar>#.*)/gm;
+const REGEL_HEKJE_OF_PUNTKOMMA = /^[ \t]*(?<commentaar>[#;].*)/gm;
+const BATCH_DEEL = /^[ \t]*@?(?<commentaar>(?:rem(?=\s|$)|::).*)/gim;
+const YAML_BLOK = /^(\s*(?:-\s+(?=[\w.-]+:))?)(?:-\s+)?(?:([\w.-]+):\s*)?[|>][-+0-9]*\s*(?:#.*)?$/;
+
+function zoekMet(patroon, tekst, vanaf = 0) {
+  return [...tekst.matchAll(patroon)].filter((treffer) => treffer.groups.commentaar)
+    .map((treffer) => ({ plek: vanaf + treffer.index + treffer[0].length - treffer.groups.commentaar.length, stuk: treffer.groups.commentaar }));
+}
+
+function zoekJsCommentaar(tekst, vanaf = 0) {
+  const gevonden = [];
+  zonderJsTekst(tekst, (plek, stuk) => {
+    if (tekst[plek - 1] !== ':') gevonden.push({ plek: vanaf + plek, stuk });
+  });
+  return gevonden;
+}
+
+function zoekCsharpCommentaar(tekst) {
+  return [...tekst.matchAll(CSHARP_TEKST)].filter(([stuk]) => stuk.startsWith('/')).map((treffer) => ({ plek: treffer.index, stuk: treffer[0] }));
+}
+
+function zoekPythonCommentaar(tekst) {
+  return [...tekst.matchAll(PY_TEKST)].filter(([stuk]) => stuk.startsWith('#')).map((treffer) => ({ plek: treffer.index, stuk: treffer[0] }));
+}
+
+function leesYamlBlok(regels, begin, inspring) {
+  let eind = begin;
+  while (eind < regels.length && (regels[eind].trim() === '' || regels[eind].search(/\S/) > inspring)) eind++;
+  return eind;
+}
+
+function zoekYamlCommentaar(tekst) {
+  const regels = tekst.split('\n');
+  const gevonden = [];
+  let plek = 0;
+  for (let nummer = 0; nummer < regels.length;) {
+    const regel = regels[nummer];
+    gevonden.push(...zoekMet(YAML_DEEL, regel, plek));
+    plek += regel.length + 1;
+    nummer++;
+    const blok = regel.match(YAML_BLOK);
+    if (!blok) continue;
+    const eind = leesYamlBlok(regels, nummer, blok[1].length);
+    const inhoud = regels.slice(nummer, eind).join('\n');
+    if (blok[2] === 'run') gevonden.push(...zoekMet(SHELL_DEEL, inhoud, plek));
+    if (blok[2] === 'script') gevonden.push(...zoekJsCommentaar(inhoud, plek));
+    plek += inhoud.length + (eind > nummer ? 1 : 0);
+    nummer = eind;
+  }
+  return gevonden;
+}
+
+function zoekHtmlCommentaar(tekst) {
+  const binnen = [...tekst.matchAll(/<(script|style)\b[^>]*>([\s\S]*?)<\/\1>/gi)].flatMap((treffer) => {
+    const vanaf = treffer.index + treffer[0].indexOf('>') + 1;
+    return treffer[1].toLowerCase() === 'script' ? zoekJsCommentaar(treffer[2], vanaf) : zoekMet(CSS_DEEL, treffer[2], vanaf);
+  });
+  const opmaak = tekst.replace(/(<(script|style)\b[^>]*>)([\s\S]*?)(?=<\/\2>)/gi, (_, open, naam, inhoud) => open + wis(inhoud));
+  return [...zoekMet(OPMAAK_DEEL, opmaak), ...binnen];
+}
+
+const metPatroon = (patroon) => (tekst) => zoekMet(patroon, tekst);
+
+const COMMENTAARZOEKERS = [
+  [/\.[cm]?[jt]sx?$/, zoekJsCommentaar],
+  [/\.(?:astro|vue|svelte)$/, (tekst) => [...zoekJsCommentaar(tekst), ...zoekMet(OPMAAK_DEEL, tekst)]],
+  [/\.cs$/, zoekCsharpCommentaar],
+  [/\.py$/, zoekPythonCommentaar],
+  [/\.css$/, metPatroon(CSS_DEEL)],
+  [/\.scss$/, metPatroon(SCSS_DEEL)],
+  [/\.sql$/, metPatroon(SQL_DEEL)],
+  [/\.sh$/, metPatroon(SHELL_DEEL)],
+  [/\.ps1$/, metPatroon(POWERSHELL_DEEL)],
+  [/\.(?:bat|cmd)$/, metPatroon(BATCH_DEEL)],
+  [/\.ya?ml$/, zoekYamlCommentaar],
+  [/\.html?$/, zoekHtmlCommentaar],
+  [/\.(?:xml|svg|csproj|props|targets|config|plist|slnx)$/, metPatroon(OPMAAK_DEEL)],
+  [/\.(?:toml|conf)$/, metPatroon(YAML_DEEL)],
+  [/\.(?:ini|service|timer)$/, metPatroon(REGEL_HEKJE_OF_PUNTKOMMA)],
+  [/(?:^|\/)(?:Makefile|Dockerfile[^/]*|Caddyfile[^/]*|\.env[^/]*|\.gitignore|\.gitattributes|\.dockerignore|\.editorconfig|[^/]*\.(?:env|example))$/, metPatroon(REGEL_HEKJE)],
+];
+
+export function zoekCommentaar(pad, tekst) {
+  const [, zoek] = COMMENTAARZOEKERS.find(([patroon]) => patroon.test(pad)) ?? [];
+  if (!zoek || GEGENEREERD.test(tekst.slice(0, 500))) return [];
+  return zoek(tekst)
+    .filter(({ plek, stuk }) => !(plek === 0 && stuk.startsWith('#!')) && !(BESTAND_MET_API.test(pad) && API_DOCUMENTATIE.test(stuk)) && !ACTIEPIN.test(tekst.slice(tekst.lastIndexOf('\n', plek) + 1, plek)) && !TOEGESTAAN_COMMENTAAR.some((patroon) => patroon.test(stuk)))
+    .map(({ plek }) => regelnummer(tekst, plek))
+    .sort((links, rechts) => links - rechts);
+}
+
+export function controleerCommentaar(repo, configuratie, tekst, paden = repo.bestanden) {
+  const uitgezonderd = [...GEEN_EIGEN_CODE, ...(configuratie.commentaarNegeer ?? [])];
+  const bekeken = paden.filter((pad) => repo.bestaat.has(pad) && !past(pad, uitgezonderd));
+  const fouten = bekeken.flatMap((pad) => {
+    const regels = zoekCommentaar(pad, repo.lees(pad));
+    const bekend = configuratie.bekend?.[pad]?.commentaar ?? 0;
+    if (regels.length < bekend) return [{ bestand: CONFIGURATIE, regel: regelInConfiguratie(tekst, pad), fout: `bekend ${pad}: verlaag commentaar van ${bekend} naar ${regels.length}` }];
+    if (regels.length === bekend) return [];
+    const toelichting = `commentaar; haal het weg en zet uitleg in een naam, test of README${bekend ? ` (${regels.length} gevonden, ${bekend} bekend)` : ''}`;
+    return regels.map((regel) => ({ bestand: pad, regel, fout: toelichting }));
+  });
+  if (paden !== repo.bestanden) return fouten;
+  const verdwenen = Object.entries(configuratie.bekend ?? {}).filter(([pad, aantallen]) => aantallen.commentaar !== undefined && !bekeken.includes(pad));
+  return [...fouten, ...verdwenen.map(([pad]) => ({ bestand: CONFIGURATIE, regel: regelInConfiguratie(tekst, pad), fout: `bekend noemt ${pad}, maar dat bestand wordt niet gecontroleerd; haal de regel weg` }))];
 }
 
 function leesInvoer(argumenten) {
@@ -1100,6 +1348,8 @@ export function hoofd(argumenten, map, meld) {
   const isGevraagd = (laag) => !lagen || lagen.includes(laag.naam);
   if (opdracht === 'controle') {
     const { fouten, aantal } = controleer(repo, configuratie, tekst);
+    fouten.push(...controleerCommentaar(repo, configuratie, tekst));
+    fouten.push(...zoekVerdwenenBesluiten(repo, zoekWijzigingen(repo, basis ?? configuratie.basis).afsplitsing));
     fouten.forEach(({ bestand, regel, fout }) => meld(`${bestand}:${regel} ${fout}`));
     if (!fouten.length) meld(`controle: ok, ${aantal} testbestanden in ${configuratie.lagen.length} lagen`);
     return fouten.length ? 1 : 0;
@@ -1112,6 +1362,11 @@ export function hoofd(argumenten, map, meld) {
   const wijzigingen = zoekWijzigingen(repo, basis ?? configuratie.basis);
   const { gewijzigd, keuzes, meldingen } = kies(repo, configuratie, wijzigingen);
   meldingen.forEach((melding) => meld(`LET OP: ${melding}`));
+  const afgekeurd = [...zoekVerdwenenBesluiten(repo, wijzigingen.afsplitsing), ...controleerCommentaar(repo, configuratie, tekst, wijzigingen.gewijzigd)];
+  if (afgekeurd.length) {
+    afgekeurd.forEach(({ bestand, regel, fout }) => meld(`${bestand}:${regel} ${fout}`));
+    return 1;
+  }
   const gevraagd = keuzes.filter((keuze) => isGevraagd(keuze.laag));
   if (!gevraagd.length) {
     meld(gewijzigd.length ? `geen tests geraakt door ${gewijzigd.length} gewijzigde bestanden` : 'geen tests nodig: niets gewijzigd buiten negeer');

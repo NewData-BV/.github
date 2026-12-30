@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { foutregels, klasseFilter, leesTypes, past, splitsOpdracht, telTests, zoekOvertredingen } from './newdata-test.mjs';
+import { controleerCommentaar, foutregels, klasseFilter, leesTypes, openRepo, past, splitsOpdracht, telTests, zoekCommentaar, zoekOvertredingen } from './newdata-test.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'newdata-test.mjs');
 const TESTKLASSE = (naam, lijf) => `namespace Winkel.Tests;\n\npublic class ${naam}\n{\n    [Fact]\n    public void Klopt() { ${lijf} }\n}\n`;
@@ -272,6 +272,20 @@ test('--basis HEAD^1 op een mergecommit ziet alleen de wijziging van de PR', () 
   git(repo, 'merge', '-q', '--no-ff', '-m', 'samen', 'werk');
   const { uit } = run(['plan', '--basis', 'HEAD^1']);
   assert.match(uit, /^web: 1 testbestanden\n {2}web\/src\/mand\.test\.mjs\n/);
+}));
+
+test('de logmap is weg na een groene run en blijft na een rode', () => metRepo(NODE, ({ repo, run, wijzig }) => {
+  const tijdelijk = join(repo, '..', 'tijdelijk');
+  mkdirSync(tijdelijk);
+  const logmappen = () => readdirSync(tijdelijk).filter((naam) => /^newdata-test-/.test(naam));
+  const omgeving = { TMPDIR: tijdelijk, TMP: tijdelijk, TEMP: tijdelijk };
+  wijzig({ 'web/src/mand.mjs': "export { prijs } from './prijs.mjs';\n\n" });
+  const groen = run([], omgeving);
+  assert.equal(groen.code, 0, groen.uit + groen.fout);
+  assert.deepEqual(logmappen(), []);
+  wijzig({ 'web/src/prijs.mjs': 'export const prijs = 7;\n' });
+  assert.equal(run([], omgeving).code, 1);
+  assert.equal(logmappen().length, 1);
 }));
 
 test('groen geeft één regel, rood toont de fout en het pad van het log', () => metRepo(NODE, ({ run, wijzig }) => {
@@ -652,4 +666,106 @@ test('opdrachten, tellingen en fouten worden goed gelezen', () => {
   assert.deepEqual(telTests(undefined, 'Ran 5 tests in 0.1s\n\nOK (skipped=2)\n'), { gedraaid: 3, overgeslagen: 2 });
   assert.equal(telTests(undefined, 'klaar\n'), undefined);
   assert.equal(foutregels(Array.from({ length: 90 }, (_, plek) => `Failed test ${plek}`).join('\n')).length, 38);
+});
+
+test('een besluit dat verdwijnt of herschreven wordt kleurt rood, een andere status, regelafbreking of verwijzing niet', () => {
+  const besluiten = [
+    '---', 'status: open', 'eigenaar: beheer', '---', '# Keuzes', '', 'Status: vastgesteld', 'Alles draait op Next.js.', '',
+    '- Releases heten naar hun versie, zie `src/Oud.cs:12` en `src/Modules/Oud`.',
+    '- Status van een offerte zet alleen een mens.', '- Geen mail.', '- Geen mail. Ook niet bij testen.', '',
+    '> Een citaat over', '> twee regels.', 'De grens ligt tussen server/client.', '', '## Status', 'Voorstel', '',
+    '## Besluit', 'Wij slaan elk bestand op in de eigen database,', 'want dat vervangen we later.', '',
+    '| Nr | Titel | Status |', '| --- | --- | --- |', '| 0001 | Razor | Vastgesteld |', '| 0001 | Razor | Vervangen |', '',
+    '| Vraag | Antwoord | Reden |', '|---|---|---|', '| Kleur | Blauw | Eigen huisstijl |', '',
+  ].join('\n');
+  const uitslag = (nieuw) => metRepo({
+    configuratie: { basis: 'main', lagen: [{ naam: 'unit', soort: 'node', bestanden: ['*.test.mjs'] }] },
+    bestanden: { 'docs/plans/keuzes-decisions.md': besluiten },
+  }, ({ run, wijzig, verwijder }) => {
+    if (nieuw === undefined) verwijder('docs/plans/keuzes-decisions.md');
+    else wijzig({ 'docs/plans/keuzes-decisions.md': nieuw });
+    return run(['controle']);
+  });
+  const goed = besluiten.replace('src/Oud.cs:12', 'src/Nieuw.cs').replace('src/Modules/Oud', 'src/Modules/Nieuw/Map')
+    .replace('status: open', 'status: klaar').replace('Voorstel', 'Aanvaard').replace('over\n> twee', '\n> over twee')
+    .replace('| Vraag | Antwoord |', '| Vraag | Datum | Antwoord |').replace('| Kleur | Blauw |', '| Kleur | Mei | Blauw |').replace('Status: vastgesteld', 'Status: vervangen door 0002')
+    .replace('| Vastgesteld |', '| Vervangen door 0002 |').replace('database,\nwant', 'database, want') + '\nEen nieuwe alinea.\n';
+  assert.equal(uitslag(goed).code, 0, uitslag(goed).uit);
+  const fouten = {
+    'bestand weg': undefined,
+    'punt herschreven': besluiten.replace('hun versie', 'hun onderwerp'),
+    'alinea herschreven': besluiten.replace('eigen database', 'cloud'),
+    'tweede regel van een alinea weg': besluiten.replace('want dat vervangen we later.\n', ''),
+    'rij weg': besluiten.replace('| 0001 | Razor | Vastgesteld |\n', ''),
+    'derde kolom herschreven': besluiten.replace('Eigen huisstijl', 'HERSCHREVEN'),
+    'regel onder de status herschreven': besluiten.replace('Next.js', 'Nuxt.js'),
+    'punt dat met status begint weg': besluiten.replace('- Status van een offerte zet alleen een mens.\n', ''),
+    'punt weg dat in een ander punt staat': besluiten.replace('- Geen mail.\n', ''),
+    'begrip met een schuine streep herschreven': besluiten.replace('server/client', 'server/database'),
+    'kop weg': besluiten.replace('## Besluit\n', ''),
+    'statusregel weg': besluiten.replace('Status: vastgesteld\n', ''),
+    'status leeggemaakt': besluiten.replace('| Vastgesteld |', '|  |'),
+  };
+  for (const [soort, tekst] of Object.entries(fouten)) {
+    const { code, uit } = uitslag(tekst);
+    assert.equal(code, 1, `${soort}: ${uit}`);
+    assert.match(uit, /docs\/plans\/keuzes-decisions\.md:\d+ besluit/, soort);
+  }
+});
+
+const GEVALLEN_MET_COMMENTAAR = [
+  ['a.mjs', 'const a = 1; // uitleg\n/* blok */\n', [1, 2]],
+  ['a.tsx', 'const a = <p>{/* uitleg */}zie https://example.com</p>;\n', [1]],
+  ['a.cs', 'var a = "// geen";\n/// <summary>uitleg</summary>\n', [2]],
+  ['a.py', 'a = "# geen"\n# uitleg\n', [2]],
+  ['a.css', 'a { background: url(//host/x.png); }\n/* uitleg */\n', [2]],
+  ['a.sql', "select '--geen';\n-- uitleg\n", [2]],
+  ['a.sh', '#!/bin/sh\necho "# geen" ${#a}\ncat <<EOF\n# geen\nEOF\necho # uitleg\n', [6]],
+  ['b.sh', 'echo "$(echo "a # geen")" # echt\necho "$(tel "$(lees "b # geen")")"\n# echt\n', [1, 3]],
+  ['c.sh', '# shellcheck is hier niet nodig\n# shellcheck disable=SC2034\na=1\n', [1]],
+  ['c.yml', 'a: 1 # zizmor vindt dit goed\nb: 2 # zizmor: ignore[dangerous-triggers]\n', [1]],
+  ['b.cs', '/** uitleg */\n/**\n * Openbare API.\n */\npublic class A;\n', [1]],
+  ['a.ps1', '$a = "# geen"\n<# uitleg #>\n', [2]],
+  ['a.yml', 'a: "# geen" # uitleg\nrun: |\n  # uitleg\n  echo "# geen"\nb: |\n  # tekst, geen commentaar\n', [1, 3]],
+  ['a.html', '<p></p>\n<!-- uitleg -->\n<script>\n// uitleg\n</script>\n', [2, 4]],
+  ['b.ts', 'const q = x! / 100; // echt\n', [1]],
+  ['b.tsx', "<p>Don't</p> {/* echt */} <p>can't</p>\n", [1]],
+  ['b.yml', '- name: |\n    x\n  with: y # echt\n', [3]],
+  ['a.toml', 'a = "#" # echt\n', [1]],
+  ['b.sql', '/**\n * uitleg\n */\nselect 1;\n', [1]],
+  ['.env.example', '# uitleg\nA=1 # waarde\n', [1]],
+  ['Dockerfile', '# syntax=docker/dockerfile:1\n# uitleg\nFROM node\n', [2]],
+];
+
+test('commentaar wordt in elke taal gevonden, maar niet in tekst', () => {
+  for (const [pad, tekst, regels] of GEVALLEN_MET_COMMENTAAR) assert.deepEqual(zoekCommentaar(pad, tekst), regels, pad);
+});
+
+test('toegestaan commentaar en gegenereerde bestanden geven geen melding', () => {
+  const toegestaan = '// eslint-disable-next-line no-empty\n// SPDX-License-Identifier: MIT\n// grens van de dienst: https://example.com/limits\n/**\n * Openbare API.\n */\n';
+  assert.deepEqual(zoekCommentaar('a.ts', toegestaan), []);
+  assert.deepEqual(zoekCommentaar('a.yml', '  - uses: actions/checkout@abc # v4.2.2\n'), []);
+  assert.deepEqual(zoekCommentaar('Dockerfile', '# trivy:ignore:DS002\n# hadolint ignore=DL3008\nFROM node\n'), []);
+  assert.deepEqual(zoekCommentaar('a.py', 'a = 1  # gitleaks:allow\n'), []);
+  assert.deepEqual(zoekCommentaar('a.cs', '// <auto-generated />\n// meer\n'), []);
+  assert.deepEqual(zoekCommentaar('a.yml', `uses: a/b@${'0'.repeat(40)} # main\n`), []);
+  assert.deepEqual(zoekCommentaar('a.html', '<script>\nconst a = `<!-- tekst -->`;\n</script>\n'), []);
+});
+
+test('een wijziging met nieuw commentaar faalt, en een bekend aantal mag alleen dalen', () => {
+  metRepo(NODE, ({ run, wijzig }) => {
+    wijzig({ 'web/src/los.mjs': '// uitleg\nexport const los = 2;\n' });
+    const geraakt = run(['plan']);
+    assert.equal(geraakt.code, 1, geraakt.fout);
+    assert.match(geraakt.uit, /web\/src\/los\.mjs:1 commentaar/);
+  });
+  const metBekend = (aantal) => metRepo({ ...NODE, configuratie: { ...NODE.configuratie, bekend: { 'web/src/los.mjs': { commentaar: aantal } } }, bestanden: { ...NODE.bestanden, 'web/src/los.mjs': '// uitleg\nexport const los = 1;\n' } }, ({ run }) => run(['controle']));
+  assert.equal(metBekend(1).code, 0);
+  assert.match(metBekend(2).uit, /verlaag commentaar van 2 naar 1/);
+  assert.match(metBekend(0).uit, /web\/src\/los\.mjs:1 commentaar/);
+});
+
+test('de gedeelde scripts hebben zelf geen commentaar', () => {
+  const repo = openRepo(dirname(SCRIPT));
+  assert.deepEqual(controleerCommentaar(repo, {}, ''), []);
 });

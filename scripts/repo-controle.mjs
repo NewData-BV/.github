@@ -12,15 +12,21 @@ const WERKSTROMEN = '.github/workflows';
 const REGELS = '.claude/rules';
 const GEDEELDE_REGEL = /^newdata-[\w-]+\.md$/;
 const GEDEELDE_BESTANDEN = ['scripts/newdata-test.mjs', '.claude/skills/newdata-stresstest/SKILL.md'];
+const OPTIONELE_BESTANDEN = ['scripts/cloud-voorbereiden.sh'];
+const ALLE_GEDEELDE_BESTANDEN = [...GEDEELDE_BESTANDEN, ...OPTIONELE_BESTANDEN];
 const TESTREGELS = `${REGELS}/newdata-testen.md`;
 const TESTCONFIGURATIE = 'newdata-test.json';
 const REGELCHECK = `${WERKSTROMEN}/regels.yml`;
 const TESTKOP = /^#{1,6}\s+testen\s*:?\s*#*\s*$/i;
 const HOOFDINSTRUCTIE = 'CLAUDE.md';
 const MAX_BYTES_HOOFDINSTRUCTIE = 10_000;
+const LEESMIJ = 'README.md';
+const DOCUMENTENLIJST = 'docs/README.md';
+const LEESMIJKOPPEN = ['Snel starten', 'Dagelijks gebruik', 'Documentatie', 'Bijdragen'];
 const BRONMAP = dirname(dirname(fileURLToPath(import.meta.url)));
 const VERSIESTAP = 'NewData-BV/.github/.github/workflows/versie.yml@';
 const CONCEPTFILTER = 'github.event.pull_request.draft == false';
+const REGELCHECK_VOORWAARDE = `vars.CI_OVERSLAAN != 'true' && ${CONCEPTFILTER}`;
 const ALLEEN_NACHTRUN = /^    if: (?:\$\{\{ )?github\.event_name == 'schedule'(?: &&| \}\}|$)/m;
 const PUSH_NAAR_MAIN = /git push\b.*\b(?:HEAD:)?(?:refs\/heads\/)?main\b/;
 const KALE_PUSH = /\bgit push(?:\s+-[-\w=]+)*(?:\s+\w+)?\s*(?:$|&&|;|\|\|)/;
@@ -89,7 +95,7 @@ function controleerWerkstroom(pad, tekst) {
   });
   const triggers = leesTriggers(tekst);
   const pullRequest = triggers.find((trigger) => trigger.naam === 'pull_request' || trigger.naam === 'pull_request_target');
-  if (pullRequest) {
+  if (pullRequest && pad !== REGELCHECK) {
     for (const job of leesJobs(tekst).filter((job) => !job.blok.includes(CONCEPTFILTER) && !ALLEEN_NACHTRUN.test(job.blok))) {
       fouten.push({ bestand: pad, regel: job.regel, fout: `CI draait ook op een concept-PR in job ${job.naam}; zet if: ${CONCEPTFILTER}` });
     }
@@ -101,10 +107,17 @@ function controleerWerkstroom(pad, tekst) {
   return fouten;
 }
 
+function controleerRegelcheck(tekst) {
+  return leesJobs(tekst)
+    .filter((job) => /^ {4}if: (?:\$\{\{ )?(.*?)(?: \}\})?[ \t\r]*$/m.exec(job.blok)?.[1] !== REGELCHECK_VOORWAARDE)
+    .map((job) => ({ bestand: REGELCHECK, regel: job.regel, fout: `job ${job.naam} van de regelcheck mist zijn voorwaarde; zet if: ${REGELCHECK_VOORWAARDE}` }));
+}
+
 export function controleer(naam, bestanden) {
   const fouten = controleerInstellingen(bestanden[INSTELLINGEN]);
   const werkstromen = Object.keys(bestanden).filter((pad) => pad.startsWith(`${WERKSTROMEN}/`)).sort();
   for (const pad of werkstromen) fouten.push(...controleerWerkstroom(pad, bestanden[pad]));
+  if (bestanden[REGELCHECK] !== undefined) fouten.push(...controleerRegelcheck(bestanden[REGELCHECK]));
   const heeftRelease = werkstromen.some((pad) => bestanden[pad].includes(VERSIESTAP));
   if (!CENTRALE_REPOS.has(naam) && !heeftRelease) {
     fouten.push({ bestand: WERKSTROMEN, regel: 1, fout: `geen release via ${VERSIESTAP}<sha>` });
@@ -125,7 +138,7 @@ export function controleerGedeeldeBestanden(naam, bestanden, bron) {
   for (const pad of Object.keys(bron).sort()) {
     const ophalen = `haal hem op met: mkdir -p ${posix.dirname(pad)} && gh api repos/NewData-BV/.github/contents/${pad} -H 'Accept: application/vnd.github.raw' > ${pad}`;
     if (bestanden[pad] === undefined) {
-      if (!CENTRALE_REPOS.has(naam)) fouten.push({ bestand: pad, regel: 1, fout: `ontbreekt; ${ophalen}` });
+      if (!CENTRALE_REPOS.has(naam) && !OPTIONELE_BESTANDEN.includes(pad)) fouten.push({ bestand: pad, regel: 1, fout: `ontbreekt; ${ophalen}` });
     } else if (zonderRegeleinden(bestanden[pad]) !== zonderRegeleinden(bron[pad])) fouten.push({ bestand: pad, regel: 1, fout: `wijkt af van NewData-BV/.github; ${ophalen}` });
   }
   for (const pad of Object.keys(bestanden).filter((pad) => isGedeeldeRegel(pad) && !(pad in bron)).sort()) {
@@ -162,6 +175,22 @@ export function controleerHoofdinstructie(tekst) {
   return fouten;
 }
 
+export function controleerDocumentatie(naam, bestanden) {
+  if (CENTRALE_REPOS.has(naam)) return [];
+  const fouten = [LEESMIJ, DOCUMENTENLIJST].filter((pad) => bestanden[pad] === undefined)
+    .map((pad) => ({ bestand: pad, regel: 1, fout: 'ontbreekt; zie "README en docs" in CONTRIBUTING.md van NewData-BV/.github' }));
+  if (bestanden[LEESMIJ] === undefined) return fouten;
+  const regels = zonderRegeleinden(bestanden[LEESMIJ]).split('\n').map((regel) => regel.trimEnd());
+  let vorige = -1;
+  for (const kop of LEESMIJKOPPEN) {
+    const plek = regels.indexOf(`## ${kop}`);
+    if (plek < 0) fouten.push({ bestand: LEESMIJ, regel: 1, fout: `mist de kop "## ${kop}"` });
+    else if (plek < vorige) fouten.push({ bestand: LEESMIJ, regel: plek + 1, fout: `kop "## ${kop}" staat te vroeg; de volgorde is ${LEESMIJKOPPEN.join(', ')}` });
+    vorige = Math.max(vorige, plek);
+  }
+  return fouten;
+}
+
 export function controleerLabels(labels) {
   return GEDEELDE_LABELS.filter((label) => !labels.includes(label))
     .map((label) => ({ bestand: 'labels', regel: 1, fout: `label ${label} ontbreekt` }));
@@ -180,14 +209,14 @@ function leesRegels(map) {
 export function leesBron(map) {
   const regels = Object.entries(leesRegels(map)).filter(([pad]) => isGedeeldeRegel(pad));
   if (regels.length === 0) throw new Error(`geen gedeelde regels in ${join(map, REGELS)}`);
-  const bestanden = leesPaden(map, GEDEELDE_BESTANDEN);
-  const ontbreekt = GEDEELDE_BESTANDEN.find((pad) => bestanden[pad] === undefined);
+  const bestanden = leesPaden(map, ALLE_GEDEELDE_BESTANDEN);
+  const ontbreekt = ALLE_GEDEELDE_BESTANDEN.find((pad) => bestanden[pad] === undefined);
   if (ontbreekt) throw new Error(`${ontbreekt} ontbreekt in ${map}`);
   return { ...Object.fromEntries(regels), ...bestanden };
 }
 
 export function leesMap(map) {
-  const bestanden = { ...leesPaden(map, [INSTELLINGEN, HOOFDINSTRUCTIE, TESTCONFIGURATIE, ...GEDEELDE_BESTANDEN]), ...leesRegels(map) };
+  const bestanden = { ...leesPaden(map, [INSTELLINGEN, HOOFDINSTRUCTIE, TESTCONFIGURATIE, LEESMIJ, DOCUMENTENLIJST, ...ALLE_GEDEELDE_BESTANDEN]), ...leesRegels(map) };
   const werkstromen = join(map, WERKSTROMEN);
   if (!existsSync(werkstromen)) return bestanden;
   return { ...bestanden, ...leesPaden(map, readdirSync(werkstromen).filter((naam) => /\.ya?ml$/.test(naam)).map((naam) => `${WERKSTROMEN}/${naam}`)) };
@@ -224,7 +253,7 @@ function leesGitHubRegels(repo, map = REGELS) {
 }
 
 export function leesGitHub(repo) {
-  const los = [INSTELLINGEN, HOOFDINSTRUCTIE, TESTCONFIGURATIE, ...GEDEELDE_BESTANDEN].map((pad) => [pad, leesRuw(repo, pad)]).filter(([, tekst]) => tekst !== undefined);
+  const los = [INSTELLINGEN, HOOFDINSTRUCTIE, TESTCONFIGURATIE, LEESMIJ, DOCUMENTENLIJST, ...ALLE_GEDEELDE_BESTANDEN].map((pad) => [pad, leesRuw(repo, pad)]).filter(([, tekst]) => tekst !== undefined);
   return { ...Object.fromEntries(los), ...leesGitHubWerkstromen(repo), ...leesGitHubRegels(repo) };
 }
 
@@ -267,7 +296,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     const bron = leesBron(BRONMAP);
     for (const { naam, lees, labels } of doelen(process.argv.slice(2))) {
       const bestanden = lees();
-      const fouten = [...controleer(naam, bestanden), ...controleerHoofdinstructie(bestanden[HOOFDINSTRUCTIE]), ...controleerGedeeldeBestanden(naam, bestanden, bron), ...controleerTestafspraken(naam, bestanden), ...(labels ? controleerLabels(labels()) : [])];
+      const fouten = [...controleer(naam, bestanden), ...controleerHoofdinstructie(bestanden[HOOFDINSTRUCTIE]), ...controleerGedeeldeBestanden(naam, bestanden, bron), ...controleerTestafspraken(naam, bestanden), ...controleerDocumentatie(naam, bestanden), ...(labels ? controleerLabels(labels()) : [])];
       if (fouten.length) isRood = true;
       console.log(formatteer(naam, fouten));
     }
