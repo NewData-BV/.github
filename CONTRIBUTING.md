@@ -57,6 +57,9 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
   - **Middelste getal**: hooguit één keer per week, bij de eerste `feat` of brekende wijziging van die week.
   - **Laatste getal**: elke andere versie.
   - Voorbeeld: [GitLab](https://docs.gitlab.com/policy/maintenance/) verhoogt het eerste getal één keer per jaar en het middelste één keer per maand, en [React](https://react.dev/community/versioning-policy) houdt het eerste getal zo zeldzaam mogelijk. Wij brengen per week uit, dus is de week onze maat.
+- Een GitHub Release heet alleen naar zijn versie, zoals `v1.4.2`. De notities noemen kort wat een gebruiker merkt, onder Let op, Nieuw, Gewijzigd en Opgelost, met een link naar alle wijzigingen. De tekst komt uit de PR-titels: schrijf die dus voor een gebruiker.
+- Een programma dat zijn versie toont, krijgt die bij het bouwen uit de tag. Het nummer in een projectbestand houd je niet met de hand bij.
+- Verandert de gedeelde versiestap, zet dan in elke repo de pin in `release.yml` op de nieuwste commit van deze repo. `scripts/repo-controle.mjs` meldt met `--org` welke pin achterloopt.
 - CI draait alleen op een PR die klaar staat: elke job heeft `if: github.event.pull_request.draft == false`, met `cancel-in-progress` per PR. In `regels.yml` komt `vars.CI_OVERSLAAN != 'true' &&` vóór die voorwaarde.
 - Er draait geen CI op een push naar de standaardbranch. De gedeelde versiestap zet alleen een tag en test niet; de tests draaien op de PR en in de nachtronde.
 - `.claude/settings.json` zet de attributie uit: `"attribution": {"commit": "", "pr": "", "sessionUrl": false}`.

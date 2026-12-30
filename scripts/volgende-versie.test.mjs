@@ -100,11 +100,23 @@ test('zonder versietag stopt het met een fout die de repo noemt', () => {
   assert.match(uitkomst.fout, /NewData-BV\/proef heeft nog geen versietag/);
 });
 
-test('de notities groeperen de commits sinds de vorige tag en de titel is de eerste feat', () => {
-  const map = repoMet(['fix: kaartkop past', 'docs: uitleg', 'feat: wijnpagina', 'refactor: kleiner']);
+test('de notities noemen alleen wat een gebruiker merkt en verwijzen naar alle wijzigingen', () => {
+  const map = repoMet(['fix: kaartkop past', 'docs: uitleg', 'feat: wijnpagina', 'refactor: kleiner', 'perf: sneller laden', 'fix!: ander adres']);
   git(map, 'tag', 'v1.12.0');
-  assert.equal(draai(map, '--titel', 'v1.12.0').uit, 'v1.12.0 - wijnpagina');
-  assert.equal(draai(map, '--notities', 'v1.12.0').uit, '### Toegevoegd\n\n- wijnpagina\n\n### Opgelost\n\n- kaartkop past\n\n### Gewijzigd\n\n- kleiner');
+  assert.equal(
+    draai(map, '--notities', 'v1.12.0', '--repo', 'NewData-BV/proef').uit,
+    '### Let op\n\n- ander adres\n\n### Nieuw\n\n- wijnpagina\n\n### Gewijzigd\n\n- sneller laden\n\n### Opgelost\n\n- kaartkop past\n\n**Alle wijzigingen**: https://github.com/NewData-BV/proef/compare/v1.11.0...v1.12.0',
+  );
+});
+
+test('een versie met alleen onderhoud zegt dat er niets merkbaar verandert', () => {
+  const map = repoMet(['refactor: kleiner', 'build(deps): pakket bijwerken']);
+  git(map, 'tag', 'v1.11.1');
+  assert.equal(draai(map, '--notities', 'v1.11.1').uit, 'Onderhoud, zonder merkbare wijziging.');
+});
+
+test('de eerste versie heeft geen vorige om mee te vergelijken', () => {
+  assert.equal(draai(repoMet([]), '--notities', 'v1.11.0', '--repo', 'NewData-BV/proef').uit, '### Nieuw\n\n- begin');
 });
 
 test('het script draait ook als het via een symlinkpad wordt aangeroepen', () => {

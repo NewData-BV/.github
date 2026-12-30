@@ -5,7 +5,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { controleer, controleerDocumentatie, controleerGedeeldeBestanden, controleerHoofdinstructie, controleerLabels, controleerTestafspraken } from './repo-controle.mjs';
+import { controleer, controleerDocumentatie, controleerGedeeldeBestanden, controleerHoofdinstructie, controleerLabels, controleerTestafspraken, controleerVersiepin } from './repo-controle.mjs';
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HIER, 'repo-controle.mjs');
@@ -239,4 +239,18 @@ test('een README met een ontbrekende kop en een verkeerde volgorde meldt beide f
 
 test('de centrale repos hoeven geen docs/README.md te hebben', () => {
   assert.deepEqual(controleerDocumentatie('.github', {}), []);
+});
+
+test('een pin op een oude versiestap is een fout op die regel, een pin met dezelfde inhoud niet', () => {
+  const oud = '0'.repeat(40);
+  const nieuw = '1'.repeat(40);
+  const bron = { 'scripts/volgende-versie.mjs': 'nieuw', '.github/workflows/versie.yml': 'v', '.github/workflows/vrijgeven.yml': 'w' };
+  const leesOpCommit = (pad, commit) => (commit === oud && pad === 'scripts/volgende-versie.mjs' ? 'oud' : bron[pad]);
+  const releaseMet = (versie, vrijgeven) => ({
+    '.github/workflows/release.yml': `jobs:\n  versie:\n    uses: NewData-BV/.github/.github/workflows/versie.yml@${versie} # main\n  vrijgeven:\n    uses: NewData-BV/.github/.github/workflows/vrijgeven.yml@${vrijgeven} # main\n`,
+  });
+  assert.deepEqual(controleerVersiepin(releaseMet(nieuw, nieuw), bron, leesOpCommit), []);
+  const fouten = controleerVersiepin(releaseMet(nieuw, oud), bron, leesOpCommit);
+  assert.deepEqual(fouten.map(({ bestand, regel }) => ({ bestand, regel })), [{ bestand: '.github/workflows/release.yml', regel: 5 }]);
+  assert.match(fouten[0].fout, /oude vrijgeven\.yml/);
 });

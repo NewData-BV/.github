@@ -25,6 +25,10 @@ const DOCUMENTENLIJST = 'docs/README.md';
 const LEESMIJKOPPEN = ['Snel starten', 'Dagelijks gebruik', 'Documentatie', 'Bijdragen'];
 const BRONMAP = dirname(dirname(fileURLToPath(import.meta.url)));
 const VERSIESTAP = 'NewData-BV/.github/.github/workflows/versie.yml@';
+const GEDEELDE_REPO = 'NewData-BV/.github';
+const VERSIEPIN = /NewData-BV\/\.github\/(\.github\/workflows\/(?:versie|vrijgeven)\.yml)@([0-9a-f]{40})/;
+const VERSIESCRIPT = 'scripts/volgende-versie.mjs';
+const VERSIEBESTANDEN = [VERSIESCRIPT, `${WERKSTROMEN}/versie.yml`, `${WERKSTROMEN}/vrijgeven.yml`];
 const CONCEPTFILTER = 'github.event.pull_request.draft == false';
 const REGELCHECK_VOORWAARDE = `vars.CI_OVERSLAAN != 'true' && ${CONCEPTFILTER}`;
 const ALLEEN_NACHTRUN = /^    if: (?:\$\{\{ )?github\.event_name == 'schedule'(?: &&| \}\}|$)/m;
@@ -191,6 +195,18 @@ export function controleerDocumentatie(naam, bestanden) {
   return fouten;
 }
 
+export function controleerVersiepin(bestanden, bron, leesOpCommit) {
+  const fouten = [];
+  for (const pad of Object.keys(bestanden).filter((pad) => pad.startsWith(`${WERKSTROMEN}/`)).sort()) {
+    zonderRegeleinden(bestanden[pad]).split('\n').forEach((regel, plek) => {
+      const [, werkstroom, commit] = VERSIEPIN.exec(regel) ?? [];
+      if (!werkstroom || [werkstroom, VERSIESCRIPT].every((gedeeld) => leesOpCommit(gedeeld, commit) === zonderRegeleinden(bron[gedeeld]))) return;
+      fouten.push({ bestand: pad, regel: plek + 1, fout: `gebruikt een oude ${posix.basename(werkstroom)}; zet de pin op: gh api repos/${GEDEELDE_REPO}/commits/main --jq .sha` });
+    });
+  }
+  return fouten;
+}
+
 export function controleerLabels(labels) {
   return GEDEELDE_LABELS.filter((label) => !labels.includes(label))
     .map((label) => ({ bestand: 'labels', regel: 1, fout: `label ${label} ontbreekt` }));
@@ -257,6 +273,15 @@ export function leesGitHub(repo) {
   return { ...Object.fromEntries(los), ...leesGitHubWerkstromen(repo), ...leesGitHubRegels(repo) };
 }
 
+function leesOpCommitVanGitHub() {
+  const gelezen = new Map();
+  return (pad, commit) => {
+    const adres = `${pad}?ref=${commit}`;
+    if (!gelezen.has(adres)) gelezen.set(adres, leesRuw(GEDEELDE_REPO, adres));
+    return gelezen.get(adres);
+  };
+}
+
 function leesLabels(repo) {
   const labels = gh(['api', '--paginate', `repos/${repo}/labels`, '--jq', '.[].name']);
   if (labels === undefined) throw new Error(`${repo}: labels gaven 404`);
@@ -294,9 +319,11 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   try {
     let isRood = false;
     const bron = leesBron(BRONMAP);
+    const versiebron = leesPaden(BRONMAP, VERSIEBESTANDEN);
+    const leesOpCommit = leesOpCommitVanGitHub();
     for (const { naam, lees, labels } of doelen(process.argv.slice(2))) {
       const bestanden = lees();
-      const fouten = [...controleer(naam, bestanden), ...controleerHoofdinstructie(bestanden[HOOFDINSTRUCTIE]), ...controleerGedeeldeBestanden(naam, bestanden, bron), ...controleerTestafspraken(naam, bestanden), ...controleerDocumentatie(naam, bestanden), ...(labels ? controleerLabels(labels()) : [])];
+      const fouten = [...controleer(naam, bestanden), ...controleerHoofdinstructie(bestanden[HOOFDINSTRUCTIE]), ...controleerGedeeldeBestanden(naam, bestanden, bron), ...controleerTestafspraken(naam, bestanden), ...controleerDocumentatie(naam, bestanden), ...(labels ? [...controleerLabels(labels()), ...controleerVersiepin(bestanden, versiebron, leesOpCommit)] : [])];
       if (fouten.length) isRood = true;
       console.log(formatteer(naam, fouten));
     }
