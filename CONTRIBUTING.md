@@ -52,6 +52,11 @@ Deze afspraken gelden voor elke repo van NewData-BV. Een repo heeft in `CLAUDE.m
 
 ## Release en CI
 - Een release is alleen een tag op de nieuwste standaardbranch, gezet door `.github/workflows/versie.yml` uit deze repo. Er gaat geen versiecommit naar de standaardbranch en er is geen releasebranch of bot. De versie volgt uit de Conventional Commits sinds de vorige tag; alleen `docs`, `chore`, `ci` of `test` geeft geen versie.
+- Zo tellen de drie getallen, bewaakt door `scripts/volgende-versie.mjs`:
+  - **Eerste getal**: alleen bij een grote, brekende verandering en na een uitdrukkelijk ja van de eigenaar. Dat gaat nooit vanzelf, ook niet met `!` of `BREAKING CHANGE`: de eigenaar zet dan zelf de tag, zoals `v2.0.0`.
+  - **Middelste getal**: hooguit één keer per week, bij de eerste `feat` of brekende wijziging van die week.
+  - **Laatste getal**: elke andere versie.
+  - Voorbeeld: [GitLab](https://docs.gitlab.com/policy/maintenance/) verhoogt het eerste getal één keer per jaar en het middelste één keer per maand, en [React](https://react.dev/community/versioning-policy) houdt het eerste getal zo zeldzaam mogelijk. Wij brengen per week uit, dus is de week onze maat.
 - CI draait alleen op een PR die klaar staat: elke job heeft `if: github.event.pull_request.draft == false`, met `cancel-in-progress` per PR. In `regels.yml` komt `vars.CI_OVERSLAAN != 'true' &&` vóór die voorwaarde.
 - Er draait geen CI op een push naar de standaardbranch. De gedeelde versiestap zet alleen een tag en test niet; de tests draaien op de PR en in de nachtronde.
 - `.claude/settings.json` zet de attributie uit: `"attribution": {"commit": "", "pr": "", "sessionUrl": false}`.
