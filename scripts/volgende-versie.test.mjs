@@ -9,18 +9,23 @@ import { fileURLToPath } from 'node:url';
 const HIER = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HIER, 'volgende-versie.mjs');
 
-function git(map, ...args) {
-  const uitkomst = spawnSync('git', args, { cwd: map, encoding: 'utf8' });
+const VORIGE_WEEK = '2026-01-07T12:00:00Z';
+const MAANDAG = '2026-01-12T12:00:00Z';
+
+function gitOp(moment, map, ...args) {
+  const uitkomst = spawnSync('git', args, { cwd: map, encoding: 'utf8', env: { ...process.env, GIT_COMMITTER_DATE: moment, GIT_AUTHOR_DATE: moment } });
   assert.equal(uitkomst.status, 0, uitkomst.stderr);
   return uitkomst.stdout.trim();
 }
 
-function repoMet(onderwerpen, { begintag = 'v1.11.0' } = {}) {
+const git = (map, ...args) => gitOp(MAANDAG, map, ...args);
+
+function repoMet(onderwerpen, { begintag = 'v1.11.0', begonnenOp = VORIGE_WEEK } = {}) {
   const map = mkdtempSync(join(tmpdir(), 'volgende-versie-'));
   git(map, 'init', '-q', '-b', 'main');
   git(map, 'config', 'user.name', 'Jane Doe');
   git(map, 'config', 'user.email', 'user@example.com');
-  git(map, 'commit', '-q', '--allow-empty', '-m', 'feat: begin');
+  gitOp(begonnenOp, map, 'commit', '-q', '--allow-empty', '-m', 'feat: begin');
   if (begintag) git(map, 'tag', begintag);
   for (const onderwerp of onderwerpen) git(map, 'commit', '-q', '--allow-empty', '-m', onderwerp);
   return map;
@@ -39,14 +44,42 @@ test('een feat geeft 1.12.0, ook naast een fix', () => {
   assert.equal(draai(repoMet(['fix: a', 'feat(site): wijnpagina']), '--repo', 'NewData-BV/proef').uit, '1.12.0');
 });
 
-test('een uitroepteken geeft 2.0.0', () => {
-  assert.equal(draai(repoMet(['feat!: nieuw adres']), '--repo', 'NewData-BV/proef').uit, '2.0.0');
+test('een tweede feat in dezelfde week verhoogt alleen het laatste getal', () => {
+  const map = repoMet(['feat: eerste']);
+  git(map, 'tag', 'v1.12.0');
+  gitOp('2026-01-18T22:30:00Z', map, 'commit', '-q', '--allow-empty', '-m', 'feat: tweede');
+  assert.equal(draai(map, '--repo', 'proef').uit, '1.12.1');
 });
 
-test('BREAKING CHANGE in de tekst geeft 2.0.0', () => {
-  const map = repoMet([]);
-  git(map, 'commit', '-q', '--allow-empty', '-m', 'fix: x', '-m', 'BREAKING CHANGE: oud adres weg');
-  assert.equal(draai(map, '--repo', 'NewData-BV/proef').uit, '2.0.0');
+test('ook na een reparatie blijft het middelste getal die week staan, en de week erna gaat het weer omhoog', () => {
+  const map = repoMet(['feat: eerste']);
+  git(map, 'tag', 'v1.12.0');
+  git(map, 'commit', '-q', '--allow-empty', '-m', 'fix: a');
+  git(map, 'tag', 'v1.12.1');
+  git(map, 'commit', '-q', '--allow-empty', '-m', 'feat: tweede');
+  assert.equal(draai(map, '--repo', 'proef').uit, '1.12.2');
+  gitOp('2026-01-18T23:30:00Z', map, 'commit', '-q', '--allow-empty', '-m', 'fix: maandag in Nederland');
+  assert.equal(draai(map, '--repo', 'proef').uit, '1.13.0');
+});
+
+for (const [naam, berichten] of [
+  ['een uitroepteken', ['-m', 'feat!: nieuw adres']],
+  ['BREAKING CHANGE in de tekst', ['-m', 'fix: x', '-m', 'BREAKING CHANGE: oud adres weg']],
+]) {
+  test(`${naam} verhoogt het eerste getal nooit vanzelf en meldt dat de eigenaar de tag zet`, () => {
+    const map = repoMet([]);
+    git(map, 'commit', '-q', '--allow-empty', ...berichten);
+    const uitkomst = draai(map, '--repo', 'proef');
+    assert.equal(uitkomst.uit, '1.12.0');
+    assert.match(uitkomst.fout, /eigenaar zelf een tag zet, zoals v2\.0\.0/);
+  });
+}
+
+test('na een eerste getal dat de eigenaar zette, telt het script daar verder', () => {
+  const map = repoMet(['feat!: grote verandering']);
+  git(map, 'tag', 'v2.0.0');
+  git(map, 'commit', '-q', '--allow-empty', '-m', 'feat: extra');
+  assert.equal(draai(map, '--repo', 'proef').uit, '2.0.1');
 });
 
 test('alleen docs, chore, ci, test en merges geeft leeg', () => {

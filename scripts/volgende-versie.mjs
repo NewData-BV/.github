@@ -8,6 +8,8 @@ const GEEN_VERSIE = new Set(['docs', 'chore', 'ci', 'test']);
 const KOP = /^(\w+)(?:\([^)]*\))?(!)?:\s+(.+)$/;
 const VERSIETAGS = 'v[0-9]*.[0-9]*.[0-9]*';
 const VERSIETAG = /^v\d+\.\d+\.\d+$/;
+const DAG_MS = 86_400_000;
+const DATUM_IN_AMSTERDAM = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Amsterdam', year: 'numeric', month: '2-digit', day: '2-digit' });
 
 function git(map, args) {
   const uitkomst = spawnSync('git', args, { cwd: map, encoding: 'utf8' });
@@ -37,17 +39,27 @@ function indeel({ onderwerp, tekst }) {
 
 function verhoog(tag, soort) {
   const [major, minor, patch] = tag.replace(/^v/, '').split('.').map(Number);
-  if (soort === 'major') return `${major + 1}.0.0`;
   if (soort === 'minor') return `${major}.${minor + 1}.0`;
   return `${major}.${minor}.${patch + 1}`;
 }
 
-export function berekenVersie(tag, commits) {
+export function berekenVersie(tag, commits, { middelsteAlDezeWeek = false } = {}) {
   const mee = commits.map(indeel).filter((commit) => !commit.teltNiet);
   if (mee.length === 0) return '';
-  if (mee.some((commit) => commit.isBreaking)) return verhoog(tag, 'major');
-  if (mee.some((commit) => commit.type === 'feat')) return verhoog(tag, 'minor');
-  return verhoog(tag, 'patch');
+  const heeftIetsNieuws = mee.some((commit) => commit.isBreaking || commit.type === 'feat');
+  return verhoog(tag, heeftIetsNieuws && !middelsteAlDezeWeek ? 'minor' : 'patch');
+}
+
+function maandagVan(map, ref) {
+  const datum = DATUM_IN_AMSTERDAM.format(new Date(git(map, ['log', '-1', '--format=%cI', ref]).trim()));
+  const dag = new Date(`${datum}T00:00:00Z`);
+  return new Date(dag.getTime() - ((dag.getUTCDay() + 6) % 7) * DAG_MS).toISOString().slice(0, 10);
+}
+
+function isMiddelsteDezeWeekVerhoogd(map, tag) {
+  const eersteVanReeks = tag.replace(/\d+$/, '0');
+  const bestaat = git(map, ['tag', '--list', eersteVanReeks, '--merged', 'HEAD']).trim() !== '';
+  return bestaat && maandagVan(map, eersteVanReeks) === maandagVan(map, 'HEAD');
 }
 
 export function maakNotities(tag, commits) {
@@ -78,7 +90,11 @@ function hoogsteTag(map) {
 export function volgendeVersie(map, repo) {
   const tag = hoogsteTag(map);
   if (!tag) throw new Error(`${repo} heeft nog geen versietag: zet eerst een begintag op de standaardbranch, bijvoorbeeld git tag v0.1.0 && git push origin v0.1.0`);
-  return berekenVersie(tag, leesCommits(map, `${tag}..HEAD`));
+  const commits = leesCommits(map, `${tag}..HEAD`);
+  if (commits.map(indeel).some((commit) => commit.isBreaking)) {
+    console.error(`volgende-versie: er is een brekende wijziging; het eerste getal gaat alleen omhoog als de eigenaar zelf een tag zet, zoals v${Number(tag.slice(1).split('.')[0]) + 1}.0.0`);
+  }
+  return berekenVersie(tag, commits, { middelsteAlDezeWeek: isMiddelsteDezeWeekVerhoogd(map, tag) });
 }
 
 export function notitiesVoor(map, tag) {
