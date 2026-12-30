@@ -69,10 +69,9 @@ jobs:
             echo "STOP: tag $TAG staat niet op origin; een release zonder tag is een fout." >&2
             exit 1
           fi
-          export TITEL NOTITIES="$RUNNER_TEMP/notities.md"
-          TITEL="$(node .newdata-gedeeld/scripts/volgende-versie.mjs --titel "$TAG")"
+          export NOTITIES="$RUNNER_TEMP/notities.md"
           {
-            node .newdata-gedeeld/scripts/volgende-versie.mjs --notities "$TAG"
+            node .newdata-gedeeld/scripts/volgende-versie.mjs --notities "$TAG" --repo "$GH_REPO"
             if [ -n "$EXTRA" ]; then
               printf '\n---\n\n%s\n' "$EXTRA"
             fi
@@ -81,7 +80,7 @@ jobs:
             const { readFileSync } = require("node:fs");
             process.stdout.write(JSON.stringify({
               tag_name: process.env.TAG,
-              name: process.env.TITEL,
+              name: process.env.TAG,
               body: readFileSync(process.env.NOTITIES, "utf8"),
               make_latest: "true",
             }));
